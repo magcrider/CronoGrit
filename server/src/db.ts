@@ -17,19 +17,60 @@ db.pragma('journal_mode = WAL')
 db.pragma('foreign_keys = ON')
 
 export function initSchema() {
+  const champCols = db.prepare(`PRAGMA table_info(championships)`).all() as any[]
+  if (champCols.length > 0 && !champCols.some((c) => c.name === 'slug')) {
+    db.pragma('foreign_keys = OFF')
+    db.exec(`
+      DROP TABLE IF EXISTS time_adjustments;
+      DROP TABLE IF EXISTS stage_results;
+      DROP TABLE IF EXISTS stage_departures;
+      DROP TABLE IF EXISTS registration_stages;
+      DROP TABLE IF EXISTS registrations;
+      DROP TABLE IF EXISTS stage_categories;
+      DROP TABLE IF EXISTS stages;
+      DROP TABLE IF EXISTS categories;
+      DROP TABLE IF EXISTS events;
+      DROP TABLE IF EXISTS championship_admins;
+      DROP TABLE IF EXISTS championships;
+      DROP TABLE IF EXISTS team_members;
+      DROP TABLE IF EXISTS teams;
+      DROP TABLE IF EXISTS users;
+    `)
+    db.pragma('foreign_keys = ON')
+  }
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS championships (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL,
+      organizer_name TEXT NOT NULL DEFAULT '',
       description TEXT DEFAULT '',
       season_year INTEGER NOT NULL,
       sport_type TEXT NOT NULL DEFAULT 'rally_raid',
+      accent_color TEXT NOT NULL DEFAULT '#f59e0b',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password TEXT NOT NULL DEFAULT 'crono123',
+      phone TEXT DEFAULT '',
+      role TEXT NOT NULL DEFAULT 'competitor',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS championship_admins (
+      championship_id INTEGER NOT NULL REFERENCES championships(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      PRIMARY KEY (championship_id, user_id)
     );
 
     CREATE TABLE IF NOT EXISTS events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      championship_id INTEGER REFERENCES championships(id) ON DELETE SET NULL,
+      championship_id INTEGER NOT NULL REFERENCES championships(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
       subtitle TEXT DEFAULT '',
       description TEXT DEFAULT '',
@@ -68,14 +109,6 @@ export function initSchema() {
       stage_id INTEGER NOT NULL REFERENCES stages(id) ON DELETE CASCADE,
       category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
       PRIMARY KEY (stage_id, category_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      phone TEXT DEFAULT '',
-      role TEXT NOT NULL DEFAULT 'competitor'
     );
 
     CREATE TABLE IF NOT EXISTS teams (

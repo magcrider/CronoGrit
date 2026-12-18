@@ -1,82 +1,274 @@
-import { Router } from 'express'
+import { Request, Response, Router } from 'express'
 import { db } from '../db.js'
 import { parseHMS, recalculateStageResult, syncDeparturesForRegistration } from '../time.js'
 
 export const apiRouter = Router()
 
 const F1_POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
+const SELF_REGISTER_ROLES = ['competitor', 'crew', 'spectator']
+const ALL_ROLES = ['super_admin', 'championship_admin', 'competitor', 'crew', 'spectator']
+
+function slugify(input: string): string {
+  return input
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+function loadUserProfile(userId: number) {
+  const user = db.prepare(`
+    SELECT u.id, u.name, u.email, u.phone, u.role, u.created_at,
+           tm.team_id, tm.member_role, t.name as team_name
+    FROM users u
+    LEFT JOIN team_members tm ON tm.user_id = u.id
+    LEFT JOIN teams t ON t.id = tm.team_id
+    WHERE u.id = ?
+  `).get(userId) as any
+
+  if (!user) return null
+
+  const managedRows = db.prepare(`
+    SELECT c.id, c.slug, c.name
+    FROM championship_admins ca
+    JOIN championships c ON c.id = ca.championship_id
+    WHERE ca.user_id = ?
+  `).all(userId) as any[]
+
+  return {
+    ...user,
+    managed_championship_ids: managedRows.map((r) => r.id),
+    managed_championships: managedRows,
+  }
+}
+
+function getRequestUser(req: Request): any | null {
+  const raw = req.header('x-user-id')
+  if (!raw) return null
+  const uid = Number(raw)
+  if (!uid || Number.isNaN(uid)) return null
+  return loadUserProfile(uid)
+}
+
+function requireAuth(req: Request, res: Response): any | null {
+  const user = getRequestUser(req)
+  if (!user) {
+    res.status(401).json({ error: 'Authentication required. Please sign in or create an account.' })
+    return null
+  }
+  return user
+}
+
+function requireSuperAdmin(req: Request, res: Response): any | null {
+  const user = requireAuth(req, res)
+  if (!user) return null
+  if (user.role !== 'super_admin') {
+    res.status(403).json({ error: 'Super Administrator privileges required.' })
+    return null
+  }
+  return user
+}
+
+function requireChampionshipAdmin(req: Request, res: Response, championshipId: number): any | null {
+  const user = requireAuth(req, res)
+  if (!user) return null
+  if (user.role === 'super_admin') return user
+  if (user.role === 'championship_admin' && user.managed_championship_ids.includes(Number(championshipId))) {
+    return user
+  }
+  res.status(403).json({ error: 'You do not have permission to manage this championship.' })
+  return null
+}
 
 apiRouter.get('/health', (_req, res) => {
   res.json({ ok: true })
 })
 
-apiRouter.get('/users', (_req, res) => {
-  const users = db.prepare(`
-    SELECT u.*,
-           tm.team_id,
-           tm.member_role,
-           t.name as team_name
-    FROM users u
-    LEFT JOIN team_members tm ON tm.user_id = u.id
-    LEFT JOIN teams t ON t.id = tm.team_id
-    ORDER BY
-      CASE u.role
-        WHEN 'admin' THEN 1
-        WHEN 'competitor' THEN 2
-        WHEN 'crew' THEN 3
-        ELSE 4
-      END,
-      u.name ASC
-  `).all()
-  res.json(users)
+apiRouter.get('/auth/me', (req, res) => {
+  const user = getRequestUser(req)
+  res.json({ user })
 })
 
-apiRouter.post('/users', (req, res) => {
-  const { name, email, phone = '', role = 'competitor', team_id } = req.body as any
+apiRouter.get('/auth/demo-accounts', (_req, res) => {
+  const rows = db.prepare(`
+    SELECT id, name, email, role
+    FROM users
+    ORDER BY
+      CASE role
+        WHEN 'super_admin' THEN 1
+        WHEN 'championship_admin' THEN 2
+        WHEN 'competitor' THEN 3
+        WHEN 'crew' THEN 4
+        ELSE 5
+      END,
+      id ASC
+    LIMIT 8
+  `).all() as any[]
+
+  res.json(rows.map((r) => loadUserProfile(r.id)))
+})
+
+apiRouter.post('/auth/login', (req, res) => {
+  const { email, password } = req.body as any
+  if (!email) {
+    res.status(400).json({ error: 'Email is required' })
+    return
+  }
+
+  const row = db.prepare(`
+    SELECT id, password FROM users WHERE lower(email) = lower(?)
+  `).get(String(email).trim()) as any
+
+  if (!row || (password !== undefined && row.password !== password)) {
+    res.status(401).json({ error: 'Invalid email or password' })
+    return
+  }
+
+  res.json({ user: loadUserProfile(row.id) })
+})
+
+apiRouter.post('/auth/register', (req, res) => {
+  const { name, email, password = 'crono123', phone = '', role = 'competitor' } = req.body as any
+  if (!name || !email || !password) {
+    res.status(400).json({ error: 'Name, email, and password are required' })
+    return
+  }
+
+  const safeRole = SELF_REGISTER_ROLES.includes(role) ? role : 'competitor'
+
+  try {
+    const info = db.prepare(`
+      INSERT INTO users (name, email, password, phone, role)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(name.trim(), email.trim().toLowerCase(), String(password), phone.trim(), safeRole)
+
+    res.status(201).json({ user: loadUserProfile(Number(info.lastInsertRowid)) })
+  } catch (err: any) {
+    res.status(400).json({ error: err.message?.includes('UNIQUE') ? 'An account with this email already exists' : err.message })
+  }
+})
+
+apiRouter.get('/admin/users', (req, res) => {
+  if (!requireSuperAdmin(req, res)) return
+
+  const ids = db.prepare(`
+    SELECT id FROM users
+    ORDER BY
+      CASE role
+        WHEN 'super_admin' THEN 1
+        WHEN 'championship_admin' THEN 2
+        WHEN 'competitor' THEN 3
+        WHEN 'crew' THEN 4
+        ELSE 5
+      END,
+      name ASC
+  `).all() as any[]
+
+  res.json(ids.map((r) => loadUserProfile(r.id)))
+})
+
+apiRouter.post('/admin/users', (req, res) => {
+  if (!requireSuperAdmin(req, res)) return
+
+  const { name, email, password = 'crono123', phone = '', role = 'competitor', championship_ids = [], team_id } = req.body as any
   if (!name || !email) {
     res.status(400).json({ error: 'Name and email are required' })
     return
   }
+  if (!ALL_ROLES.includes(role)) {
+    res.status(400).json({ error: 'Invalid role' })
+    return
+  }
 
   try {
-    const info = db.prepare(`
-      INSERT INTO users (name, email, phone, role)
-      VALUES (?, ?, ?, ?)
-    `).run(name.trim(), email.trim().toLowerCase(), phone.trim(), role)
+    const tx = db.transaction(() => {
+      const info = db.prepare(`
+        INSERT INTO users (name, email, password, phone, role)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(name.trim(), email.trim().toLowerCase(), String(password || 'crono123'), phone.trim(), role)
 
-    if (team_id) {
-      const memberRole = role === 'crew' ? 'crew' : 'competitor'
-      db.prepare(`
-        INSERT OR REPLACE INTO team_members (team_id, user_id, member_role)
-        VALUES (?, ?, ?)
-      `).run(Number(team_id), info.lastInsertRowid, memberRole)
-    }
+      const uid = Number(info.lastInsertRowid)
 
-    const created = db.prepare(`SELECT * FROM users WHERE id = ?`).get(info.lastInsertRowid)
-    res.status(201).json(created)
+      if (role === 'championship_admin' && Array.isArray(championship_ids)) {
+        const stmt = db.prepare(`INSERT OR IGNORE INTO championship_admins (championship_id, user_id) VALUES (?, ?)`)
+        for (const cid of championship_ids) {
+          stmt.run(Number(cid), uid)
+        }
+      }
+
+      if (team_id) {
+        const memberRole = role === 'crew' ? 'crew' : 'competitor'
+        db.prepare(`
+          INSERT OR REPLACE INTO team_members (team_id, user_id, member_role)
+          VALUES (?, ?, ?)
+        `).run(Number(team_id), uid, memberRole)
+      }
+
+      return uid
+    })
+
+    const createdId = tx()
+    res.status(201).json(loadUserProfile(createdId))
   } catch (err: any) {
-    res.status(400).json({ error: err.message || 'Could not create user' })
+    res.status(400).json({ error: err.message?.includes('UNIQUE') ? 'Email already exists' : err.message })
   }
+})
+
+apiRouter.patch('/admin/users/:id', (req, res) => {
+  if (!requireSuperAdmin(req, res)) return
+
+  const targetId = Number(req.params.id)
+  const existing = db.prepare(`SELECT * FROM users WHERE id = ?`).get(targetId) as any
+  if (!existing) {
+    res.status(404).json({ error: 'User not found' })
+    return
+  }
+
+  const { role, championship_ids } = req.body as any
+  const nextRole = role && ALL_ROLES.includes(role) ? role : existing.role
+
+  const tx = db.transaction(() => {
+    db.prepare(`UPDATE users SET role = ? WHERE id = ?`).run(nextRole, targetId)
+
+    if (Array.isArray(championship_ids)) {
+      db.prepare(`DELETE FROM championship_admins WHERE user_id = ?`).run(targetId)
+      if (nextRole === 'championship_admin') {
+        const stmt = db.prepare(`INSERT OR IGNORE INTO championship_admins (championship_id, user_id) VALUES (?, ?)`)
+        for (const cid of championship_ids) {
+          stmt.run(Number(cid), targetId)
+        }
+      }
+    } else if (nextRole !== 'championship_admin') {
+      db.prepare(`DELETE FROM championship_admins WHERE user_id = ?`).run(targetId)
+    }
+  })
+
+  tx()
+  res.json(loadUserProfile(targetId))
 })
 
 apiRouter.get('/teams', (_req, res) => {
   const teams = db.prepare(`SELECT * FROM teams ORDER BY name ASC`).all() as any[]
   const members = db.prepare(`
-    SELECT tm.team_id, tm.member_role, u.id as user_id, u.name, u.email, u.role
+    SELECT tm.team_id, tm.member_role, u.id as user_id, u.name, u.role
     FROM team_members tm
     JOIN users u ON u.id = tm.user_id
     ORDER BY u.name ASC
   `).all() as any[]
 
-  const result = teams.map((team) => ({
-    ...team,
-    members: members.filter((m) => m.team_id === team.id),
-  }))
-
-  res.json(result)
+  res.json(
+    teams.map((team) => ({
+      ...team,
+      members: members.filter((m) => m.team_id === team.id),
+    }))
+  )
 })
 
 apiRouter.post('/teams', (req, res) => {
+  const user = requireAuth(req, res)
+  if (!user) return
+
   const { name, country = '' } = req.body as any
   if (!name) {
     res.status(400).json({ error: 'Team name is required' })
@@ -84,35 +276,18 @@ apiRouter.post('/teams', (req, res) => {
   }
   try {
     const info = db.prepare(`INSERT INTO teams (name, country) VALUES (?, ?)`).run(name.trim(), country.trim())
-    const team = db.prepare(`SELECT * FROM teams WHERE id = ?`).get(info.lastInsertRowid)
+    const teamId = Number(info.lastInsertRowid)
+    if (user.role === 'competitor' || user.role === 'crew') {
+      db.prepare(`
+        INSERT OR REPLACE INTO team_members (team_id, user_id, member_role)
+        VALUES (?, ?, ?)
+      `).run(teamId, user.id, user.role)
+    }
+    const team = db.prepare(`SELECT * FROM teams WHERE id = ?`).get(teamId)
     res.status(201).json({ ...(team as any), members: [] })
   } catch (err: any) {
     res.status(400).json({ error: err.message })
   }
-})
-
-apiRouter.get('/championships', (_req, res) => {
-  const rows = db.prepare(`
-    SELECT c.*,
-           (SELECT COUNT(*) FROM events e WHERE e.championship_id = c.id) as event_count
-    FROM championships c
-    ORDER BY c.season_year DESC, c.id DESC
-  `).all()
-  res.json(rows)
-})
-
-apiRouter.post('/championships', (req, res) => {
-  const { name, description = '', season_year, sport_type = 'rally_raid' } = req.body as any
-  if (!name || !season_year) {
-    res.status(400).json({ error: 'Name and season_year are required' })
-    return
-  }
-  const info = db.prepare(`
-    INSERT INTO championships (name, description, season_year, sport_type)
-    VALUES (?, ?, ?, ?)
-  `).run(name.trim(), description.trim(), Number(season_year), sport_type)
-
-  res.status(201).json(db.prepare(`SELECT * FROM championships WHERE id = ?`).get(info.lastInsertRowid))
 })
 
 function computeEventStandingsData(eventId: number) {
@@ -133,7 +308,6 @@ function computeEventStandingsData(eventId: number) {
   const registrations = db.prepare(`
     SELECT r.*,
            u.name as competitor_name,
-           u.email as competitor_email,
            c.name as category_name,
            c.code as category_code,
            t.name as team_name
@@ -327,17 +501,23 @@ function computeEventStandingsData(eventId: number) {
   }
 }
 
-apiRouter.get('/championships/:id/summary', (req, res) => {
-  const champId = Number(req.params.id)
-  const championship = db.prepare(`SELECT * FROM championships WHERE id = ?`).get(champId) as any
-  if (!championship) {
-    res.status(404).json({ error: 'Championship not found' })
-    return
-  }
-
+function buildChampionshipPayload(championship: any) {
   const events = db.prepare(`
-    SELECT * FROM events WHERE championship_id = ? ORDER BY start_date ASC
-  `).all(champId) as any[]
+    SELECT e.*,
+           (SELECT COUNT(*) FROM stages s WHERE s.event_id = e.id) as stage_count,
+           (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'approved') as approved_registrations,
+           (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'pending') as pending_registrations
+    FROM events e
+    WHERE e.championship_id = ?
+    ORDER BY e.start_date ASC
+  `).all(championship.id) as any[]
+
+  const admins = db.prepare(`
+    SELECT u.id, u.name, u.email
+    FROM championship_admins ca
+    JOIN users u ON u.id = ca.user_id
+    WHERE ca.championship_id = ?
+  `).all(championship.id)
 
   const riderTotals = new Map<number, any>()
   const teamTotals = new Map<number, any>()
@@ -385,40 +565,170 @@ apiRouter.get('/championships/:id/summary', (req, res) => {
     .sort((a, b) => b.points - a.points || b.classified_entries - a.classified_entries)
     .map((item, idx) => ({ ...item, rank: idx + 1 }))
 
-  res.json({
-    championship,
+  const upcomingEvents = events
+    .filter((e) => e.status !== 'completed')
+    .sort((a, b) => a.start_date.localeCompare(b.start_date))
+
+  const historicalEvents = events
+    .filter((e) => e.status === 'completed')
+    .sort((a, b) => b.start_date.localeCompare(a.start_date))
+
+  return {
+    championship: {
+      ...championship,
+      admins,
+    },
     events,
+    upcoming_events: upcomingEvents,
+    historical_events: historicalEvents,
     competitor_standings: competitorStandings,
     team_standings: teamStandings,
-  })
-})
+  }
+}
 
-apiRouter.get('/events', (_req, res) => {
-  const events = db.prepare(`
-    SELECT e.*,
-           c.name as championship_name,
-           (SELECT COUNT(*) FROM stages s WHERE s.event_id = e.id) as stage_count,
-           (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'approved') as approved_registrations,
-           (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'pending') as pending_registrations
-    FROM events e
-    LEFT JOIN championships c ON c.id = e.championship_id
-    ORDER BY e.start_date ASC
+apiRouter.get('/championships', (_req, res) => {
+  const rows = db.prepare(`
+    SELECT c.*,
+           (SELECT COUNT(*) FROM events e WHERE e.championship_id = c.id) as event_count,
+           (SELECT COUNT(*) FROM events e WHERE e.championship_id = c.id AND e.status != 'completed') as upcoming_count,
+           (SELECT COUNT(*) FROM events e WHERE e.championship_id = c.id AND e.status = 'completed') as historical_count,
+           (SELECT MIN(e.start_date) FROM events e WHERE e.championship_id = c.id AND e.status != 'completed') as next_event_date
+    FROM championships c
+    ORDER BY c.id ASC
+  `).all() as any[]
+
+  const adminRows = db.prepare(`
+    SELECT ca.championship_id, u.id, u.name, u.email
+    FROM championship_admins ca
+    JOIN users u ON u.id = ca.user_id
   `).all() as any[]
 
   res.json(
-    events.map((e) => ({
-      ...e,
-      form_fields: JSON.parse(e.form_fields_json || '[]'),
+    rows.map((c) => ({
+      ...c,
+      admins: adminRows.filter((a) => a.championship_id === c.id),
     }))
   )
+})
+
+apiRouter.get('/championships/slug/:slug', (req, res) => {
+  const championship = db.prepare(`SELECT * FROM championships WHERE slug = ?`).get(req.params.slug) as any
+  if (!championship) {
+    res.status(404).json({ error: 'Championship not found' })
+    return
+  }
+  res.json(buildChampionshipPayload(championship))
+})
+
+apiRouter.post('/championships', (req, res) => {
+  if (!requireSuperAdmin(req, res)) return
+
+  const {
+    name,
+    slug,
+    organizer_name = '',
+    description = '',
+    season_year = new Date().getFullYear(),
+    sport_type = 'rally_raid',
+    accent_color = '#f59e0b',
+    admin_user_ids = [],
+  } = req.body as any
+
+  if (!name) {
+    res.status(400).json({ error: 'Championship name is required' })
+    return
+  }
+
+  const cleanSlug = slugify(slug || name)
+  const reserved = ['login', 'register', 'admin', 'api']
+  if (!cleanSlug || reserved.includes(cleanSlug)) {
+    res.status(400).json({ error: 'Please choose a valid unique URL slug' })
+    return
+  }
+
+  try {
+    const tx = db.transaction(() => {
+      const info = db.prepare(`
+        INSERT INTO championships (slug, name, organizer_name, description, season_year, sport_type, accent_color)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        cleanSlug,
+        name.trim(),
+        organizer_name.trim(),
+        description.trim(),
+        Number(season_year),
+        sport_type,
+        accent_color
+      )
+
+      const champId = Number(info.lastInsertRowid)
+      if (Array.isArray(admin_user_ids)) {
+        const stmt = db.prepare(`INSERT OR IGNORE INTO championship_admins (championship_id, user_id) VALUES (?, ?)`)
+        for (const uid of admin_user_ids) {
+          db.prepare(`UPDATE users SET role = 'championship_admin' WHERE id = ? AND role != 'super_admin'`).run(Number(uid))
+          stmt.run(champId, Number(uid))
+        }
+      }
+      return champId
+    })
+
+    const createdId = tx()
+    res.status(201).json(db.prepare(`SELECT * FROM championships WHERE id = ?`).get(createdId))
+  } catch (err: any) {
+    res.status(400).json({ error: err.message?.includes('UNIQUE') ? 'URL slug is already in use' : err.message })
+  }
+})
+
+apiRouter.patch('/championships/:id', (req, res) => {
+  const champId = Number(req.params.id)
+  const user = requireChampionshipAdmin(req, res, champId)
+  if (!user) return
+
+  const existing = db.prepare(`SELECT * FROM championships WHERE id = ?`).get(champId) as any
+  if (!existing) {
+    res.status(404).json({ error: 'Championship not found' })
+    return
+  }
+
+  const b = req.body as any
+  const nextSlug = user.role === 'super_admin' && b.slug ? slugify(b.slug) : existing.slug
+
+  db.prepare(`
+    UPDATE championships
+    SET slug = ?,
+        name = ?,
+        organizer_name = ?,
+        description = ?,
+        accent_color = ?,
+        sport_type = ?
+    WHERE id = ?
+  `).run(
+    nextSlug,
+    b.name ?? existing.name,
+    b.organizer_name ?? existing.organizer_name,
+    b.description ?? existing.description,
+    b.accent_color ?? existing.accent_color,
+    b.sport_type ?? existing.sport_type,
+    champId
+  )
+
+  if (user.role === 'super_admin' && Array.isArray(b.admin_user_ids)) {
+    db.prepare(`DELETE FROM championship_admins WHERE championship_id = ?`).run(champId)
+    const stmt = db.prepare(`INSERT OR IGNORE INTO championship_admins (championship_id, user_id) VALUES (?, ?)`)
+    for (const uid of b.admin_user_ids) {
+      stmt.run(champId, Number(uid))
+    }
+  }
+
+  res.json(db.prepare(`SELECT * FROM championships WHERE id = ?`).get(champId))
 })
 
 apiRouter.get('/events/:id', (req, res) => {
   const eventId = Number(req.params.id)
   const event = db.prepare(`
-    SELECT e.*, c.name as championship_name
+    SELECT e.*, c.name as championship_name, c.slug as championship_slug, c.accent_color
     FROM events e
-    LEFT JOIN championships c ON c.id = e.championship_id
+    JOIN championships c ON c.id = e.championship_id
     WHERE e.id = ?
   `).get(eventId) as any
 
@@ -461,8 +771,17 @@ apiRouter.get('/events/:id', (req, res) => {
 
 apiRouter.post('/events', (req, res) => {
   const body = req.body as any
-  if (!body.name || !body.location || !body.start_date || !body.end_date) {
-    res.status(400).json({ error: 'Missing required event fields' })
+  if (!body.championship_id || !body.name || !body.location || !body.start_date || !body.end_date) {
+    res.status(400).json({ error: 'Championship, name, location, and dates are required' })
+    return
+  }
+
+  const champId = Number(body.championship_id)
+  if (!requireChampionshipAdmin(req, res, champId)) return
+
+  const champ = db.prepare(`SELECT sport_type FROM championships WHERE id = ?`).get(champId) as any
+  if (!champ) {
+    res.status(404).json({ error: 'Championship not found' })
     return
   }
 
@@ -473,12 +792,12 @@ apiRouter.post('/events', (req, res) => {
       rules_url, form_fields_json, status
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    body.championship_id ? Number(body.championship_id) : null,
+    champId,
     body.name.trim(),
     (body.subtitle || '').trim(),
     (body.description || '').trim(),
     body.location.trim(),
-    body.sport_type || 'rally_raid',
+    body.sport_type || champ.sport_type || 'rally_raid',
     body.start_date,
     body.end_date,
     body.registration_closes_at || body.start_date,
@@ -500,6 +819,8 @@ apiRouter.patch('/events/:id', (req, res) => {
     return
   }
 
+  if (!requireChampionshipAdmin(req, res, existing.championship_id)) return
+
   const b = req.body as any
   db.prepare(`
     UPDATE events
@@ -507,26 +828,22 @@ apiRouter.patch('/events/:id', (req, res) => {
         subtitle = ?,
         description = ?,
         location = ?,
-        sport_type = ?,
         start_date = ?,
         end_date = ?,
         registration_closes_at = ?,
         full_price = ?,
-        status = ?,
-        form_fields_json = ?
+        status = ?
     WHERE id = ?
   `).run(
     b.name ?? existing.name,
     b.subtitle ?? existing.subtitle,
     b.description ?? existing.description,
     b.location ?? existing.location,
-    b.sport_type ?? existing.sport_type,
     b.start_date ?? existing.start_date,
     b.end_date ?? existing.end_date,
     b.registration_closes_at ?? existing.registration_closes_at,
     b.full_price !== undefined ? Number(b.full_price) : existing.full_price,
     b.status ?? existing.status,
-    b.form_fields ? JSON.stringify(b.form_fields) : existing.form_fields_json,
     eventId
   )
 
@@ -535,6 +852,13 @@ apiRouter.patch('/events/:id', (req, res) => {
 
 apiRouter.post('/events/:id/categories', (req, res) => {
   const eventId = Number(req.params.id)
+  const ev = db.prepare(`SELECT championship_id FROM events WHERE id = ?`).get(eventId) as any
+  if (!ev) {
+    res.status(404).json({ error: 'Event not found' })
+    return
+  }
+  if (!requireChampionshipAdmin(req, res, ev.championship_id)) return
+
   const { code, name } = req.body as any
   if (!code || !name) {
     res.status(400).json({ error: 'Category code and name required' })
@@ -556,6 +880,13 @@ apiRouter.post('/events/:id/categories', (req, res) => {
 
 apiRouter.post('/events/:id/stages', (req, res) => {
   const eventId = Number(req.params.id)
+  const ev = db.prepare(`SELECT championship_id FROM events WHERE id = ?`).get(eventId) as any
+  if (!ev) {
+    res.status(404).json({ error: 'Event not found' })
+    return
+  }
+  if (!requireChampionshipAdmin(req, res, ev.championship_id)) return
+
   const { code, name, stage_order, stage_date, distance_km = 0, stage_price = 0 } = req.body as any
   if (!code || !name || !stage_date) {
     res.status(400).json({ error: 'Stage code, name, and date are required' })
@@ -584,6 +915,19 @@ apiRouter.post('/events/:id/stages', (req, res) => {
 
 apiRouter.put('/stages/:stageId/categories', (req, res) => {
   const stageId = Number(req.params.stageId)
+  const stg = db.prepare(`
+    SELECT s.id, e.championship_id
+    FROM stages s
+    JOIN events e ON e.id = s.event_id
+    WHERE s.id = ?
+  `).get(stageId) as any
+
+  if (!stg) {
+    res.status(404).json({ error: 'Stage not found' })
+    return
+  }
+  if (!requireChampionshipAdmin(req, res, stg.championship_id)) return
+
   const { category_ids } = req.body as any
   if (!Array.isArray(category_ids)) {
     res.status(400).json({ error: 'category_ids array required' })
@@ -604,6 +948,18 @@ apiRouter.put('/stages/:stageId/categories', (req, res) => {
 
 apiRouter.get('/events/:id/registrations', (req, res) => {
   const eventId = Number(req.params.id)
+  const ev = db.prepare(`SELECT championship_id FROM events WHERE id = ?`).get(eventId) as any
+  if (!ev) {
+    res.status(404).json({ error: 'Event not found' })
+    return
+  }
+
+  const caller = getRequestUser(req)
+  const isManager =
+    caller &&
+    (caller.role === 'super_admin' ||
+      (caller.role === 'championship_admin' && caller.managed_championship_ids.includes(ev.championship_id)))
+
   const regs = db.prepare(`
     SELECT r.*,
            u.name as competitor_name,
@@ -633,19 +989,54 @@ apiRouter.get('/events/:id/registrations', (req, res) => {
 
   res.json(
     regs.map((r) => ({
-      ...r,
-      form_answers: JSON.parse(r.form_answers_json || '{}'),
+      id: r.id,
+      event_id: r.event_id,
+      user_id: r.user_id,
+      category_id: r.category_id,
+      category_name: r.category_name,
+      category_code: r.category_code,
+      team_id: r.team_id,
+      team_name: r.team_name,
+      race_number: r.race_number,
+      participation_type: r.participation_type,
+      vehicle_brand: r.vehicle_brand,
+      vehicle_model: r.vehicle_model,
+      competitor_name: r.competitor_name,
+      status: r.status,
       stages: regStages.filter((s) => s.registration_id === r.id),
+      ...(isManager
+        ? {
+            competitor_email: r.competitor_email,
+            competitor_phone: r.competitor_phone,
+            payment_amount: r.payment_amount,
+            payment_reference: r.payment_reference,
+            form_answers: JSON.parse(r.form_answers_json || '{}'),
+          }
+        : {}),
     }))
   )
 })
 
 apiRouter.post('/events/:id/registrations', (req, res) => {
-  const eventId = Number(req.params.id)
-  const body = req.body as any
+  const user = requireAuth(req, res)
+  if (!user) return
 
-  if (!body.user_id || !body.category_id || !Array.isArray(body.stage_ids) || body.stage_ids.length === 0) {
-    res.status(400).json({ error: 'Competitor, category, and at least one stage are required' })
+  const eventId = Number(req.params.id)
+  const ev = db.prepare(`SELECT * FROM events WHERE id = ?`).get(eventId) as any
+  if (!ev) {
+    res.status(404).json({ error: 'Event not found' })
+    return
+  }
+
+  const body = req.body as any
+  const canPickOtherUser =
+    user.role === 'super_admin' ||
+    (user.role === 'championship_admin' && user.managed_championship_ids.includes(ev.championship_id))
+
+  const targetUserId = canPickOtherUser && body.user_id ? Number(body.user_id) : user.id
+
+  if (!body.category_id || !Array.isArray(body.stage_ids) || body.stage_ids.length === 0) {
+    res.status(400).json({ error: 'Category and at least one stage are required' })
     return
   }
 
@@ -658,7 +1049,7 @@ apiRouter.post('/events/:id/registrations', (req, res) => {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
       `).run(
         eventId,
-        Number(body.user_id),
+        targetUserId,
         Number(body.category_id),
         body.team_id ? Number(body.team_id) : null,
         body.participation_type || 'competitive',
@@ -680,19 +1071,27 @@ apiRouter.post('/events/:id/registrations', (req, res) => {
     const newId = tx()
     res.status(201).json(db.prepare(`SELECT * FROM registrations WHERE id = ?`).get(newId))
   } catch (err: any) {
-    res.status(400).json({ error: err.message?.includes('UNIQUE') ? 'Competitor is already registered for this event' : err.message })
+    res.status(400).json({ error: err.message?.includes('UNIQUE') ? 'Already registered for this event' : err.message })
   }
 })
 
 apiRouter.patch('/registrations/:id/review', (req, res) => {
   const regId = Number(req.params.id)
-  const { status, race_number } = req.body as any
+  const reg = db.prepare(`
+    SELECT r.*, e.championship_id
+    FROM registrations r
+    JOIN events e ON e.id = r.event_id
+    WHERE r.id = ?
+  `).get(regId) as any
 
-  const reg = db.prepare(`SELECT * FROM registrations WHERE id = ?`).get(regId) as any
   if (!reg) {
     res.status(404).json({ error: 'Registration not found' })
     return
   }
+
+  if (!requireChampionshipAdmin(req, res, reg.championship_id)) return
+
+  const { status, race_number } = req.body as any
 
   let assignedNumber = race_number !== undefined && race_number !== '' ? Number(race_number) : reg.race_number
   if (status === 'approved' && !assignedNumber) {
@@ -718,7 +1117,7 @@ apiRouter.patch('/registrations/:id/review', (req, res) => {
 apiRouter.get('/stages/:stageId/departures', (req, res) => {
   const stageId = Number(req.params.stageId)
   const stage = db.prepare(`
-    SELECT s.*, e.name as event_name, e.location as event_location, e.sport_type
+    SELECT s.*, e.name as event_name, e.location as event_location, e.sport_type, e.championship_id
     FROM stages s
     JOIN events e ON e.id = s.event_id
     WHERE s.id = ?
@@ -779,11 +1178,20 @@ apiRouter.get('/stages/:stageId/departures', (req, res) => {
 
 apiRouter.patch('/departures/:id', (req, res) => {
   const depId = Number(req.params.id)
-  const existing = db.prepare(`SELECT * FROM stage_departures WHERE id = ?`).get(depId) as any
+  const existing = db.prepare(`
+    SELECT sd.*, e.championship_id
+    FROM stage_departures sd
+    JOIN stages s ON s.id = sd.stage_id
+    JOIN events e ON e.id = s.event_id
+    WHERE sd.id = ?
+  `).get(depId) as any
+
   if (!existing) {
     res.status(404).json({ error: 'Departure not found' })
     return
   }
+
+  if (!requireChampionshipAdmin(req, res, existing.championship_id)) return
 
   const b = req.body as any
   const isAuthorized = b.is_authorized !== undefined ? (b.is_authorized ? 1 : 0) : existing.is_authorized
@@ -844,6 +1252,21 @@ apiRouter.patch('/departures/:id', (req, res) => {
 
 apiRouter.post('/departures/:id/adjustments', (req, res) => {
   const depId = Number(req.params.id)
+  const dep = db.prepare(`
+    SELECT sd.id, e.championship_id
+    FROM stage_departures sd
+    JOIN stages s ON s.id = sd.stage_id
+    JOIN events e ON e.id = s.event_id
+    WHERE sd.id = ?
+  `).get(depId) as any
+
+  if (!dep) {
+    res.status(404).json({ error: 'Departure not found' })
+    return
+  }
+
+  if (!requireChampionshipAdmin(req, res, dep.championship_id)) return
+
   const { kind, category = 'manual', duration_hms, duration_ms, reason = '' } = req.body as any
 
   if (!['penalty', 'credit'].includes(kind)) {
@@ -875,9 +1298,12 @@ apiRouter.post('/departures/:id/adjustments', (req, res) => {
 apiRouter.delete('/adjustments/:id', (req, res) => {
   const adjId = Number(req.params.id)
   const adj = db.prepare(`
-    SELECT ta.id, sr.stage_departure_id
+    SELECT ta.id, sr.stage_departure_id, e.championship_id
     FROM time_adjustments ta
     JOIN stage_results sr ON sr.id = ta.stage_result_id
+    JOIN stage_departures sd ON sd.id = sr.stage_departure_id
+    JOIN stages s ON s.id = sd.stage_id
+    JOIN events e ON e.id = s.event_id
     WHERE ta.id = ?
   `).get(adjId) as any
 
@@ -885,6 +1311,8 @@ apiRouter.delete('/adjustments/:id', (req, res) => {
     res.status(404).json({ error: 'Adjustment not found' })
     return
   }
+
+  if (!requireChampionshipAdmin(req, res, adj.championship_id)) return
 
   db.prepare(`DELETE FROM time_adjustments WHERE id = ?`).run(adjId)
   const updated = recalculateStageResult(adj.stage_departure_id)

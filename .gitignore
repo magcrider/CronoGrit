@@ -6,4 +6,5 @@ server/data/*.db-wal
 .env
 .env.*
 *.log
+*.tsbuildinfo
 .DS_Store

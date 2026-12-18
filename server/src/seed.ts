@@ -19,25 +19,35 @@ export function seedDatabase(force = false) {
     DELETE FROM stages;
     DELETE FROM categories;
     DELETE FROM events;
+    DELETE FROM championship_admins;
     DELETE FROM championships;
     DELETE FROM team_members;
     DELETE FROM teams;
     DELETE FROM users;
+    DELETE FROM sqlite_sequence;
   `)
 
   const insertUser = db.prepare(`
-    INSERT INTO users (name, email, phone, role) VALUES (?, ?, ?, ?)
+    INSERT INTO users (name, email, password, phone, role) VALUES (?, ?, ?, ?, ?)
   `)
 
-  const adminId = Number(insertUser.run('Mateo Salazar', 'control@cronogrit.local', '+57 310 555 0100', 'admin').lastInsertRowid)
-  const crewId = Number(insertUser.run('Diego Mendoza', 'diego.crew@cronogrit.local', '+57 310 555 0109', 'crew').lastInsertRowid)
-  insertUser.run('Laura Espectador', 'spectator@cronogrit.local', '+57 310 555 0199', 'spectator')
+  insertUser.run('Elena Rostova', 'super@cronogrit.local', 'crono123', '+57 310 555 0001', 'super_admin')
+  const rallyAdminId = Number(
+    insertUser.run('Mateo Salazar', 'mateo@andesgrit.local', 'crono123', '+57 310 555 0100', 'championship_admin').lastInsertRowid
+  )
+  const gravelAdminId = Number(
+    insertUser.run('Camila Vélez', 'camila@sierragravel.local', 'crono123', '+57 310 555 0102', 'championship_admin').lastInsertRowid
+  )
+  const crewId = Number(
+    insertUser.run('Diego Mendoza', 'diego.crew@cronogrit.local', 'crono123', '+57 310 555 0109', 'crew').lastInsertRowid
+  )
+  insertUser.run('Laura Gómez', 'spectator@cronogrit.local', 'crono123', '+57 310 555 0199', 'spectator')
 
   const competitors = [
     { name: 'Valeria Montoya', email: 'valeria@demo.local', phone: '+57 311 000 1001', brand: 'Honda', model: 'CRF 300 Rally', catIdx: 0, teamIdx: 0, num: 101 },
     { name: 'Santiago Ríos', email: 'santiago@demo.local', phone: '+57 311 000 1002', brand: 'KTM', model: '450 Rally Replica', catIdx: 0, teamIdx: 1, num: 102 },
     { name: 'Andrés Castellanos', email: 'andres@demo.local', phone: '+57 311 000 1003', brand: 'Husqvarna', model: 'FE 450', catIdx: 0, teamIdx: 0, num: 103 },
-    { name: 'Camila Herrera', email: 'camila@demo.local', phone: '+57 311 000 1004', brand: 'Hero', model: 'Xpulse 200 4V', catIdx: 1, teamIdx: 2, num: 201 },
+    { name: 'Camila Herrera', email: 'camila.h@demo.local', phone: '+57 311 000 1004', brand: 'Hero', model: 'Xpulse 200 4V', catIdx: 1, teamIdx: 2, num: 201 },
     { name: 'Nicolás Duarte', email: 'nicolas@demo.local', phone: '+57 311 000 1005', brand: 'Honda', model: 'XR 190L', catIdx: 1, teamIdx: 2, num: 202 },
     { name: 'Julián Restrepo', email: 'julian@demo.local', phone: '+57 311 000 1006', brand: 'Voge', model: '300 Rally', catIdx: 1, teamIdx: 3, num: 203 },
     { name: 'Mariana Peña', email: 'mariana@demo.local', phone: '+57 311 000 1007', brand: 'KTM', model: '390 Adventure R', catIdx: 2, teamIdx: 1, num: 301 },
@@ -62,40 +72,94 @@ export function seedDatabase(force = false) {
 
   const competitorUserIds: number[] = []
   for (const comp of competitors) {
-    const uid = Number(insertUser.run(comp.name, comp.email, comp.phone, 'competitor').lastInsertRowid)
+    const uid = Number(insertUser.run(comp.name, comp.email, 'crono123', comp.phone, 'competitor').lastInsertRowid)
     competitorUserIds.push(uid)
     if (comp.teamIdx !== null) {
       insertTeamMember.run(teamIds[comp.teamIdx], uid, 'competitor')
     }
   }
 
-  const champId = Number(
-    db.prepare(`
-      INSERT INTO championships (name, description, season_year, sport_type)
-      VALUES (?, ?, ?, ?)
-    `).run(
-      'Andes Grit Rally Raid Series',
-      'Multi-round off-road navigation and endurance rally championship across high-altitude gravel and desert stages.',
+  const insertChamp = db.prepare(`
+    INSERT INTO championships (slug, name, organizer_name, description, season_year, sport_type, accent_color)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `)
+
+  const rallyChampId = Number(
+    insertChamp.run(
+      'andes-grit-rally',
+      'Andes Grit Rally Raid Championship',
+      'Andes Off-Road Federation',
+      'Multi-round off-road navigation and endurance rally series spanning desert badlands, high-altitude plateaus, and savannah tracks.',
       2026,
-      'rally_raid'
+      'rally_raid',
+      '#f59e0b'
     ).lastInsertRowid
   )
 
-  const formFields = JSON.stringify([
+  const gravelChampId = Number(
+    insertChamp.run(
+      'sierra-gravel-series',
+      'Sierra Gravel & MTB Series',
+      'Cordillera Cycling Collective',
+      'Endurance mountain gravel and marathon MTB stage series across high-mountain passes and forest singletrack.',
+      2026,
+      'mtb_gravel',
+      '#10b981'
+    ).lastInsertRowid
+  )
+
+  const trailChampId = Number(
+    insertChamp.run(
+      'pacifico-trail-cup',
+      'Pacífico Ultra & SkyRace Cup',
+      'Cumbre Trail Running',
+      'Technical ridge skyrunning and multi-stage trail endurance cup from cloud forests to volcanic peaks.',
+      2026,
+      'trail_run',
+      '#38bdf8'
+    ).lastInsertRowid
+  )
+
+  const insertChampAdmin = db.prepare(`INSERT INTO championship_admins (championship_id, user_id) VALUES (?, ?)`)
+  insertChampAdmin.run(rallyChampId, rallyAdminId)
+  insertChampAdmin.run(gravelChampId, gravelAdminId)
+
+  const rallyFormFields = JSON.stringify([
     { key: 'blood_type', label: 'Blood Type', type: 'text', required: true },
     { key: 'emergency_contact', label: 'Emergency Phone', type: 'text', required: true },
     { key: 'navigation_device', label: 'Navigation Setup (Roadbook / GPS)', type: 'text', required: false },
   ])
 
-  const event1Id = Number(
-    db.prepare(`
-      INSERT INTO events (
-        championship_id, name, subtitle, description, location, sport_type,
-        start_date, end_date, registration_closes_at, full_price, currency,
-        rules_url, form_fields_json, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      champId,
+  const insertEvent = db.prepare(`
+    INSERT INTO events (
+      championship_id, name, subtitle, description, location, sport_type,
+      start_date, end_date, registration_closes_at, full_price, currency,
+      rules_url, form_fields_json, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+
+  const histRallyEventId = Number(
+    insertEvent.run(
+      rallyChampId,
+      'Rally Llanos Orientales 2025',
+      '2025 Season Finale — Savannah Fast Tracks',
+      'Historical completed round featuring 340 km of open plains navigation and river crossings.',
+      'Puerto López, Meta',
+      'rally_raid',
+      '2025-11-14',
+      '2025-11-16',
+      '2025-11-08',
+      170,
+      'USD',
+      '',
+      rallyFormFields,
+      'completed'
+    ).lastInsertRowid
+  )
+
+  const activeRallyEventId = Number(
+    insertEvent.run(
+      rallyChampId,
       'Rally del Altiplano 300',
       'Round 1 — High Plains & Canyon Navigation',
       'Two-day rally raid featuring fast gravel plateaus on Day 1 and technical broken canyon tracks on Day 2.',
@@ -107,20 +171,14 @@ export function seedDatabase(force = false) {
       180,
       'USD',
       'https://example.org/rules/altiplano-2026.pdf',
-      formFields,
-      'in_progress'
+      rallyFormFields,
+      'completed'
     ).lastInsertRowid
   )
 
-  const event2Id = Number(
-    db.prepare(`
-      INSERT INTO events (
-        championship_id, name, subtitle, description, location, sport_type,
-        start_date, end_date, registration_closes_at, full_price, currency,
-        rules_url, form_fields_json, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      champId,
+  const openRallyEventId = Number(
+    insertEvent.run(
+      rallyChampId,
       'Desierto de la Tatacoa Raid',
       'Round 2 — Dry Badlands Marathon',
       'Three-stage desert navigation round with sand washes, speed-controlled villages, and marathon bivouac.',
@@ -132,22 +190,54 @@ export function seedDatabase(force = false) {
       240,
       'USD',
       'https://example.org/rules/tatacoa-2026.pdf',
-      formFields,
+      rallyFormFields,
       'open'
     ).lastInsertRowid
   )
 
-  const standaloneEventId = Number(
-    db.prepare(`
-      INSERT INTO events (
-        championship_id, name, subtitle, description, location, sport_type,
-        start_date, end_date, registration_closes_at, full_price, currency,
-        rules_url, form_fields_json, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      null,
+  const futureRallyEventId = Number(
+    insertEvent.run(
+      rallyChampId,
+      'Cañón del Chicamocha Marathon',
+      'Round 3 — Extreme Vertical Gorge Raid',
+      'High-relief navigation challenge climbing from dry canyon floors to 3,200m mountain ridges.',
+      'Barichara, Santander',
+      'rally_raid',
+      '2027-02-19',
+      '2027-02-21',
+      '2027-02-12',
+      220,
+      'USD',
+      '',
+      rallyFormFields,
+      'open'
+    ).lastInsertRowid
+  )
+
+  const histGravelEventId = Number(
+    insertEvent.run(
+      gravelChampId,
+      'Páramo Gravel Classic',
+      'Round 1 — High Altitude Grinder',
+      'Completed single-stage 110 km gravel opener across misty mountain lagoons.',
+      'Sesquilé, Cundinamarca',
+      'mtb_gravel',
+      '2026-04-18',
+      '2026-04-18',
+      '2026-04-14',
+      65,
+      'USD',
+      '',
+      JSON.stringify([{ key: 'uci_id', label: 'Federation / License ID', type: 'text', required: false }]),
+      'completed'
+    ).lastInsertRowid
+  )
+
+  const openGravelEventId = Number(
+    insertEvent.run(
+      gravelChampId,
       'Sierra Gravel & MTB Traverse',
-      'Standalone Endurance Cycling Stage Race',
+      'Round 2 — Two-Day Mountain Stage Race',
       'Two-stage mountain gravel grinder open to MTB and Gravel bikes with cumulative split classification.',
       'Guasca, Cundinamarca',
       'mtb_gravel',
@@ -157,61 +247,103 @@ export function seedDatabase(force = false) {
       95,
       'USD',
       '',
-      JSON.stringify([{ key: 'uci_id', label: 'Federation / License ID (Optional)', type: 'text', required: false }]),
+      JSON.stringify([{ key: 'uci_id', label: 'Federation / License ID', type: 'text', required: false }]),
+      'open'
+    ).lastInsertRowid
+  )
+
+  const trailEventId = Number(
+    insertEvent.run(
+      trailChampId,
+      'Farallones SkyRace 42K',
+      'Round 1 — Cloud Forest Ridge',
+      'Two-day alpine trail stage race with 2,800m cumulative elevation gain.',
+      'Cali, Valle del Cauca',
+      'trail_run',
+      '2026-12-05',
+      '2026-12-06',
+      '2026-11-30',
+      75,
+      'USD',
+      '',
+      JSON.stringify([{ key: 'medical_ins', label: 'Medical Insurance Provider', type: 'text', required: true }]),
       'open'
     ).lastInsertRowid
   )
 
   const insertCat = db.prepare(`INSERT INTO categories (event_id, code, name) VALUES (?, ?, ?)`)
-  const e1Cats = [
-    Number(insertCat.run(event1Id, 'PRO', 'Pro Rally 450').lastInsertRowid),
-    Number(insertCat.run(event1Id, 'TRL', 'Trail Light 300').lastInsertRowid),
-    Number(insertCat.run(event1Id, 'BIG', 'MaxiTrail / Big Adv').lastInsertRowid),
-    Number(insertCat.run(event1Id, 'WMN', 'Rally Women').lastInsertRowid),
+  const rallyCatDefs = [
+    ['PRO', 'Pro Rally 450'],
+    ['TRL', 'Trail Light 300'],
+    ['BIG', 'MaxiTrail / Big Adv'],
+    ['WMN', 'Rally Women'],
   ]
 
-  for (const [code, name] of [['PRO', 'Pro Rally 450'], ['TRL', 'Trail Light 300'], ['BIG', 'MaxiTrail / Big Adv'], ['WMN', 'Rally Women']]) {
-    insertCat.run(event2Id, code, name)
-  }
+  const histCats = rallyCatDefs.map(([c, n]) => Number(insertCat.run(histRallyEventId, c, n).lastInsertRowid))
+  const e1Cats = rallyCatDefs.map(([c, n]) => Number(insertCat.run(activeRallyEventId, c, n).lastInsertRowid))
+  const e2Cats = rallyCatDefs.map(([c, n]) => Number(insertCat.run(openRallyEventId, c, n).lastInsertRowid))
+  const e3Cats = rallyCatDefs.map(([c, n]) => Number(insertCat.run(futureRallyEventId, c, n).lastInsertRowid))
 
-  const mtbCats = [
-    Number(insertCat.run(standaloneEventId, 'GRV-OPEN', 'Gravel Open').lastInsertRowid),
-    Number(insertCat.run(standaloneEventId, 'MTB-PRO', 'MTB Marathon').lastInsertRowid),
+  const histGravelCats = [
+    Number(insertCat.run(histGravelEventId, 'GRV-OPEN', 'Gravel Open').lastInsertRowid),
+    Number(insertCat.run(histGravelEventId, 'MTB-PRO', 'MTB Marathon').lastInsertRowid),
+  ]
+  const openGravelCats = [
+    Number(insertCat.run(openGravelEventId, 'GRV-OPEN', 'Gravel Open').lastInsertRowid),
+    Number(insertCat.run(openGravelEventId, 'MTB-PRO', 'MTB Marathon').lastInsertRowid),
+  ]
+  const trailCats = [
+    Number(insertCat.run(trailEventId, '42K-ELITE', 'SkyRace Elite').lastInsertRowid),
+    Number(insertCat.run(trailEventId, '21K-OPEN', 'Half Trail Open').lastInsertRowid),
   ]
 
   const insertStage = db.prepare(`
     INSERT INTO stages (event_id, code, name, stage_order, stage_date, distance_km, stage_price)
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `)
-
-  const e1Stage1 = Number(insertStage.run(event1Id, 'SS1', 'Stage 1 — High Plateau Loop', 1, '2026-08-15', 168, 105).lastInsertRowid)
-  const e1Stage2 = Number(insertStage.run(event1Id, 'SS2', 'Stage 2 — Narrow Canyon Ridge', 2, '2026-08-16', 194, 105).lastInsertRowid)
-
-  const e2Stage1 = Number(insertStage.run(event2Id, 'SS1', 'Stage 1 — Red Dunes Sector', 1, '2026-10-09', 145, 95).lastInsertRowid)
-  const e2Stage2 = Number(insertStage.run(event2Id, 'SS2', 'Stage 2 — Marathon Loop', 2, '2026-10-10', 215, 95).lastInsertRowid)
-  const e2Stage3 = Number(insertStage.run(event2Id, 'SS3', 'Stage 3 — Riverbed Sprint', 3, '2026-10-11', 110, 80).lastInsertRowid)
-
-  const mtbS1 = Number(insertStage.run(standaloneEventId, 'STG1', 'Day 1 — Páramo Ascent', 1, '2026-11-21', 78, 55).lastInsertRowid)
-  const mtbS2 = Number(insertStage.run(standaloneEventId, 'STG2', 'Day 2 — Forest Ridge', 2, '2026-11-22', 64, 55).lastInsertRowid)
-
   const insertStageCat = db.prepare(`INSERT INTO stage_categories (stage_id, category_id) VALUES (?, ?)`)
+
+  const histS1 = Number(insertStage.run(histRallyEventId, 'SS1', 'Savannah Crossing', 1, '2025-11-15', 185, 95).lastInsertRowid)
+  for (const cid of histCats) insertStageCat.run(histS1, cid)
+
+  const e1Stage1 = Number(insertStage.run(activeRallyEventId, 'SS1', 'Stage 1 — High Plateau Loop', 1, '2026-08-15', 168, 105).lastInsertRowid)
+  const e1Stage2 = Number(insertStage.run(activeRallyEventId, 'SS2', 'Stage 2 — Narrow Canyon Ridge', 2, '2026-08-16', 194, 105).lastInsertRowid)
   for (const cid of e1Cats) {
     insertStageCat.run(e1Stage1, cid)
     insertStageCat.run(e1Stage2, cid)
   }
 
-  const e2CatRows = db.prepare(`SELECT id, code FROM categories WHERE event_id = ?`).all(event2Id) as any[]
-  for (const cat of e2CatRows) {
-    insertStageCat.run(e2Stage1, cat.id)
-    insertStageCat.run(e2Stage2, cat.id)
-    if (cat.code !== 'BIG') {
-      insertStageCat.run(e2Stage3, cat.id)
-    }
+  const e2Stage1 = Number(insertStage.run(openRallyEventId, 'SS1', 'Stage 1 — Red Dunes Sector', 1, '2026-10-09', 145, 95).lastInsertRowid)
+  const e2Stage2 = Number(insertStage.run(openRallyEventId, 'SS2', 'Stage 2 — Marathon Loop', 2, '2026-10-10', 215, 95).lastInsertRowid)
+  const e2Stage3 = Number(insertStage.run(openRallyEventId, 'SS3', 'Stage 3 — Riverbed Sprint', 3, '2026-10-11', 110, 80).lastInsertRowid)
+  e2Cats.forEach((cid, i) => {
+    insertStageCat.run(e2Stage1, cid)
+    insertStageCat.run(e2Stage2, cid)
+    if (i !== 2) insertStageCat.run(e2Stage3, cid)
+  })
+
+  const e3Stage1 = Number(insertStage.run(futureRallyEventId, 'SS1', 'Stage 1 — Chicamocha Rim', 1, '2027-02-20', 175, 120).lastInsertRowid)
+  const e3Stage2 = Number(insertStage.run(futureRallyEventId, 'SS2', 'Stage 2 — Suárez River Climb', 2, '2027-02-21', 160, 120).lastInsertRowid)
+  for (const cid of e3Cats) {
+    insertStageCat.run(e3Stage1, cid)
+    insertStageCat.run(e3Stage2, cid)
   }
 
-  for (const cid of mtbCats) {
+  const hgS1 = Number(insertStage.run(histGravelEventId, 'STG1', 'Lagoon Gravel Loop', 1, '2026-04-18', 110, 65).lastInsertRowid)
+  for (const cid of histGravelCats) insertStageCat.run(hgS1, cid)
+
+  const mtbS1 = Number(insertStage.run(openGravelEventId, 'STG1', 'Day 1 — Páramo Ascent', 1, '2026-11-21', 78, 55).lastInsertRowid)
+  const mtbS2 = Number(insertStage.run(openGravelEventId, 'STG2', 'Day 2 — Forest Ridge', 2, '2026-11-22', 64, 55).lastInsertRowid)
+  for (const cid of openGravelCats) {
     insertStageCat.run(mtbS1, cid)
     insertStageCat.run(mtbS2, cid)
+  }
+
+  const trS1 = Number(insertStage.run(trailEventId, 'DAY1', 'Vertical Cloud Ridge', 1, '2026-12-05', 22, 45).lastInsertRowid)
+  const trS2 = Number(insertStage.run(trailEventId, 'DAY2', 'Summit Traverse', 2, '2026-12-06', 20, 45).lastInsertRowid)
+  for (const cid of trailCats) {
+    insertStageCat.run(trS1, cid)
+    insertStageCat.run(trS2, cid)
   }
 
   const insertReg = db.prepare(`
@@ -235,6 +367,33 @@ export function seedDatabase(force = false) {
     INSERT INTO time_adjustments (stage_result_id, kind, category, duration_ms, reason)
     VALUES (?, ?, ?, ?, ?)
   `)
+
+  for (let idx = 0; idx < 6; idx++) {
+    const comp = competitors[idx]
+    const uid = competitorUserIds[idx]
+    const regId = Number(
+      insertReg.run(
+        histRallyEventId,
+        uid,
+        histCats[comp.catIdx],
+        comp.teamIdx !== null ? teamIds[comp.teamIdx] : null,
+        comp.num,
+        'competitive',
+        comp.brand,
+        comp.model,
+        '{"blood_type":"O+"}',
+        170,
+        `TRX-2025-${7100 + idx}`,
+        'approved'
+      ).lastInsertRowid
+    )
+    insertRegStage.run(regId, histS1)
+    const hs = `07:3${idx}:00`
+    const hm = `11:${String(12 + idx * 4).padStart(2, '0')}:20`
+    const depId = Number(insertDep.run(histS1, regId, idx + 1, `05:4${idx}:00`, hs, 1, hs, 'finished').lastInsertRowid)
+    insertRes.run(depId, hm, 1)
+    recalculateStageResult(depId)
+  }
 
   const ss1Times = [
     { hs: '08:00:00', hm: '11:12:40', adjs: [] },
@@ -271,7 +430,7 @@ export function seedDatabase(force = false) {
 
     const regId = Number(
       insertReg.run(
-        event1Id,
+        activeRallyEventId,
         uid,
         e1Cats[comp.catIdx],
         comp.teamIdx !== null ? teamIds[comp.teamIdx] : null,
@@ -300,9 +459,7 @@ export function seedDatabase(force = false) {
       const hrt = `06:${String(idx).padStart(2, '0')}:00`
       const hsp = s1.hs
 
-      const dep1Id = Number(
-        insertDep.run(e1Stage1, regId, idx + 1, hrt, hsp, 1, s1.hs, 'finished').lastInsertRowid
-      )
+      const dep1Id = Number(insertDep.run(e1Stage1, regId, idx + 1, hrt, hsp, 1, s1.hs, 'finished').lastInsertRowid)
       const res1Id = Number(insertRes.run(dep1Id, s1.hm, 1).lastInsertRowid)
       for (const adj of s1.adjs) {
         insertAdj.run(res1Id, adj.kind, adj.category, parseHMS(adj.hms), adj.reason)
@@ -311,18 +468,7 @@ export function seedDatabase(force = false) {
 
       const s2 = ss2Times[idx]
       if (!singleStageOnly && s2) {
-        const dep2Id = Number(
-          insertDep.run(
-            e1Stage2,
-            regId,
-            idx + 1,
-            hrt,
-            s2.hs,
-            1,
-            s2.hs,
-            s2.status
-          ).lastInsertRowid
-        )
+        const dep2Id = Number(insertDep.run(e1Stage2, regId, idx + 1, hrt, s2.hs, 1, s2.hs, s2.status).lastInsertRowid)
         const res2Id = Number(insertRes.run(dep2Id, s2.hm, s2.status === 'finished' ? 1 : 0).lastInsertRowid)
         for (const adj of s2.adjs) {
           insertAdj.run(res2Id, adj.kind, adj.category, parseHMS(adj.hms), adj.reason)
@@ -332,7 +478,6 @@ export function seedDatabase(force = false) {
     }
   })
 
-  void adminId
   return true
 }
 
