@@ -6,12 +6,13 @@ It provides race organizers with full ownership over championship structures, st
 
 ## Core Capabilities
 
-- **Championships & Standalone Events:** Organize multi-round seasonal championships or standalone single/multi-stage events across different endurance disciplines.
+- **Championship Directory & Scoped URLs:** Platform home (`/`) lists hosted championships across endurance disciplines, with each championship isolated under its own unique URL (`/:slug`) and custom organizer accent theme.
+- **Historical & Upcoming Journey:** Championship hubs showcase both historical completed editions and upcoming open events, giving visitors and competitors the full multi-season timeline.
+- **Role-Based Governance:** Supports unauthenticated Visitors alongside `super_admin` (platform-wide user management and exclusive championship creation), `championship_admin` (scoped strictly to assigned championships), `competitor`, `crew`, and `spectator` accounts.
 - **Stage & Category Inheritance:** Define categories at the event level with automatic inheritance across stages and per-stage category exclusions when specific terrain is restricted.
-- **Flexible Stage Registration:** Competitors can register for a full multi-stage event or select individual stages, attach payment references, and submit event-specific technical/safety fields.
+- **Flexible Stage Registration:** Authenticated competitors can register for a full multi-stage event or select individual stages, attach payment references, and submit event-specific technical/safety fields.
 - **Start Line & Scrutineering (*Cronograma*):** Approving a registration assigns an event race number and generates eligible stage departure slots with technical inspection times (`H.R.T.`), scheduled departure times (`H.S.P.`), and start-line authorization flags.
 - **Stage Chronometry & Adjustments:** Calculates raw elapsed stage times (`T.M. = H.M. - H.S.`), tracks categorized penalties (`P.V.` speed, `P.WP.` waypoint, manual) and time credits (`D.T.` assistance, refuel, neutralization), and computes official net times (`T.T.`).
-- **Standings & Paddock Summary:** Publishes stage rankings, cumulative multi-stage event classifications (separating full-event finishers from partial-stage entries and DNFs), team classifications, and CSV exports.
 
 ## Tech Stack
 

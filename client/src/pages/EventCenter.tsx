@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Calendar, Download, ExternalLink, MapPin, Search, UserPlus } from 'lucide-react'
+import { ArrowLeft, Calendar, Download, ExternalLink, Lock, MapPin, Search, UserPlus } from 'lucide-react'
 import {
   apiFetch,
   competitorTerm,
@@ -10,12 +10,18 @@ import {
   formatNonZeroMs,
   sportLabel,
 } from '../lib/api'
+import { useChampionship } from '../components/ChampionshipLayout'
+import { useSession } from '../context/SessionContext'
 
 type TabKey = 'standings' | 'stage_results' | 'cronograma' | 'entries'
 
 export function EventCenter() {
-  const { id } = useParams()
-  const eventId = Number(id)
+  const { eventId: rawEventId } = useParams()
+  const eventId = Number(rawEventId)
+  const { championship } = useChampionship()
+  const { currentUser } = useSession()
+
+  const accent = championship?.accent_color || '#f59e0b'
 
   const [event, setEvent] = useState<any>(null)
   const [tab, setTab] = useState<TabKey>('standings')
@@ -37,7 +43,7 @@ export function EventCenter() {
     })
     apiFetch(`/events/${eventId}/standings`).then(setStandingsData)
     apiFetch(`/events/${eventId}/registrations`).then(setRegistrations)
-  }, [eventId])
+  }, [eventId, currentUser?.id])
 
   useEffect(() => {
     if (!selectedStageId) return
@@ -130,15 +136,32 @@ export function EventCenter() {
     }
   }
 
+  const registerPath = `/${championship.slug}/events/${event.id}/register`
+
   return (
     <div className="space-y-6">
-      <div className="bg-zinc-900/70 border border-zinc-800 rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div>
+        <Link
+          to={`/${championship.slug}`}
+          className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-white"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Back to {championship.name}
+        </Link>
+      </div>
+
+      <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-semibold px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">
+            <span
+              className="text-xs font-bold px-2 py-0.5 rounded"
+              style={{ backgroundColor: `${accent}22`, color: accent }}
+            >
               {sportLabel(event.sport_type)}
             </span>
-            <span className="text-xs text-zinc-400">{event.championship_name || 'Standalone Event'}</span>
+            <span className="text-xs uppercase font-semibold px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">
+              {event.status.replace('_', ' ')}
+            </span>
           </div>
           <h1 className="text-2xl font-bold text-white">{event.name}</h1>
           <div className="flex items-center gap-4 flex-wrap text-xs text-zinc-400 pt-0.5">
@@ -155,7 +178,8 @@ export function EventCenter() {
                 href={event.rules_url}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-amber-400 hover:underline"
+                className="inline-flex items-center gap-1 hover:underline"
+                style={{ color: accent }}
               >
                 Regulations
                 <ExternalLink className="w-3 h-3" />
@@ -165,15 +189,25 @@ export function EventCenter() {
         </div>
 
         <div className="flex items-center gap-2.5">
-          {event.status !== 'completed' && (
-            <Link
-              to={`/events/${event.id}/register`}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-bold bg-amber-500 hover:bg-amber-400 text-zinc-950"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              Register Entry
-            </Link>
-          )}
+          {event.status !== 'completed' &&
+            (currentUser ? (
+              <Link
+                to={registerPath}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-bold text-zinc-950"
+                style={{ backgroundColor: accent }}
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                Register Entry
+              </Link>
+            ) : (
+              <Link
+                to={`/login?redirect=${encodeURIComponent(registerPath)}`}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-zinc-100"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                Sign In to Register
+              </Link>
+            ))}
         </div>
       </div>
 
@@ -188,11 +222,12 @@ export function EventCenter() {
             <button
               key={t.key}
               onClick={() => setTab(t.key as TabKey)}
-              className={`px-3.5 py-2 rounded text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`px-3.5 py-2 rounded text-xs font-bold whitespace-nowrap transition-colors ${
                 tab === t.key
-                  ? 'bg-amber-500 text-zinc-950'
+                  ? 'text-zinc-950'
                   : 'bg-zinc-900 text-zinc-400 hover:text-zinc-100 border border-zinc-800'
               }`}
+              style={tab === t.key ? { backgroundColor: accent } : {}}
             >
               {t.label}
             </button>
@@ -224,7 +259,7 @@ export function EventCenter() {
             ))}
           </select>
 
-          {tab !== 'entries' && (
+          {tab !== 'entries' && currentUser && (
             <button
               onClick={handleExportCsv}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200"
@@ -283,13 +318,13 @@ export function EventCenter() {
                   {filteredStandings.length === 0 ? (
                     <tr>
                       <td colSpan={12} className="px-4 py-8 text-center text-zinc-500">
-                        No standings records match current filters.
+                        No standings records published yet.
                       </td>
                     </tr>
                   ) : (
                     filteredStandings.map((row: any) => (
                       <tr key={row.registration_id} className="hover:bg-zinc-900/90">
-                        <td className="px-3 py-2.5 mono-time font-bold text-amber-400">
+                        <td className="px-3 py-2.5 mono-time font-bold" style={{ color: accent }}>
                           {row.overall_rank ? `#${row.overall_rank}` : <span className="text-zinc-500">NC</span>}
                         </td>
                         <td className="px-3 py-2.5 mono-time text-zinc-300">
@@ -326,7 +361,7 @@ export function EventCenter() {
                         <td className="px-3 py-2.5 text-right mono-time font-bold text-white">
                           {row.overall_rank ? formatMs(row.total_net_ms) : '—'}
                         </td>
-                        <td className="px-3 py-2.5 text-right mono-time text-amber-400/90">
+                        <td className="px-3 py-2.5 text-right mono-time" style={{ color: accent }}>
                           {row.overall_rank
                             ? formatGap(
                                 categoryFilter === 'all' ? row.gap_to_leader_ms : row.gap_to_category_ms
@@ -362,7 +397,9 @@ export function EventCenter() {
                 <tbody className="divide-y divide-zinc-800/70">
                   {standingsData.team_standings.map((t: any) => (
                     <tr key={t.team_id}>
-                      <td className="px-4 py-2 mono-time font-bold text-amber-400">#{t.rank}</td>
+                      <td className="px-4 py-2 mono-time font-bold" style={{ color: accent }}>
+                        #{t.rank}
+                      </td>
                       <td className="px-4 py-2 font-semibold text-white">{t.team_name}</td>
                       <td className="px-4 py-2 text-right mono-time text-zinc-300">{t.classified_count}</td>
                       <td className="px-4 py-2 text-right mono-time text-zinc-300">{formatMs(t.combined_net_ms)}</td>
@@ -408,7 +445,7 @@ export function EventCenter() {
                 ) : (
                   filteredStageResults.map((r) => (
                     <tr key={r.departure_id} className="hover:bg-zinc-900/90">
-                      <td className="px-3 py-2.5 mono-time font-bold text-amber-400">
+                      <td className="px-3 py-2.5 mono-time font-bold" style={{ color: accent }}>
                         {r.overall_rank ? `#${r.overall_rank}` : <span className="text-zinc-500 uppercase">{r.status}</span>}
                       </td>
                       <td className="px-3 py-2.5 mono-time text-zinc-300">
@@ -440,7 +477,7 @@ export function EventCenter() {
                       <td className="px-3 py-2.5 text-right mono-time font-bold text-white">
                         {formatMs(r.net_time_ms)}
                       </td>
-                      <td className="px-3 py-2.5 text-right mono-time text-amber-400/90">
+                      <td className="px-3 py-2.5 text-right mono-time" style={{ color: accent }}>
                         {r.overall_rank
                           ? formatGap(categoryFilter === 'all' ? r.gap_to_leader_ms : r.gap_to_category_ms)
                           : r.status.toUpperCase()}
@@ -483,7 +520,9 @@ export function EventCenter() {
                   filteredDepartures.map((d) => (
                     <tr key={d.id} className="hover:bg-zinc-900/90">
                       <td className="px-3 py-2.5 mono-time text-zinc-400">{d.start_order}</td>
-                      <td className="px-3 py-2.5 mono-time font-bold text-amber-400">{d.race_number || '—'}</td>
+                      <td className="px-3 py-2.5 mono-time font-bold" style={{ color: accent }}>
+                        {d.race_number || '—'}
+                      </td>
                       <td className="px-3 py-2.5 font-semibold text-white">{d.competitor_name}</td>
                       <td className="px-3 py-2.5 text-zinc-300">{d.vehicle_brand || '—'}</td>
                       <td className="px-3 py-2.5 text-zinc-300">{d.vehicle_model || '—'}</td>
@@ -529,39 +568,49 @@ export function EventCenter() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/70">
-                {filteredRegs.map((r) => (
-                  <tr key={r.id} className="hover:bg-zinc-900/90">
-                    <td className="px-4 py-2.5 mono-time font-bold text-amber-400">{r.race_number || '—'}</td>
-                    <td className="px-4 py-2.5 font-semibold text-white">{r.competitor_name}</td>
-                    <td className="px-4 py-2.5 text-zinc-300">
-                      {r.vehicle_brand || r.vehicle_model ? `${r.vehicle_brand} ${r.vehicle_model}` : '—'}
-                    </td>
-                    <td className="px-4 py-2.5 text-zinc-300">{r.category_name}</td>
-                    <td className="px-4 py-2.5 text-zinc-400">{r.team_name || 'Privateer'}</td>
-                    <td className="px-4 py-2.5">
-                      <div className="flex items-center gap-1 flex-wrap">
-                        {r.stages?.map((s: any) => (
-                          <span key={s.stage_id} className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-200 mono-time">
-                            {s.code}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                          r.status === 'approved'
-                            ? 'bg-emerald-500/15 text-emerald-400'
-                            : r.status === 'pending'
-                            ? 'bg-amber-500/15 text-amber-400'
-                            : 'bg-red-500/15 text-red-400'
-                        }`}
-                      >
-                        {r.status}
-                      </span>
+                {filteredRegs.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center text-zinc-500">
+                      No entries registered yet.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filteredRegs.map((r) => (
+                    <tr key={r.id} className="hover:bg-zinc-900/90">
+                      <td className="px-4 py-2.5 mono-time font-bold" style={{ color: accent }}>
+                        {r.race_number || '—'}
+                      </td>
+                      <td className="px-4 py-2.5 font-semibold text-white">{r.competitor_name}</td>
+                      <td className="px-4 py-2.5 text-zinc-300">
+                        {r.vehicle_brand || r.vehicle_model ? `${r.vehicle_brand} ${r.vehicle_model}` : '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-zinc-300">{r.category_name}</td>
+                      <td className="px-4 py-2.5 text-zinc-400">{r.team_name || 'Privateer'}</td>
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {r.stages?.map((s: any) => (
+                            <span key={s.stage_id} className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-200 mono-time">
+                              {s.code}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            r.status === 'approved'
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : r.status === 'pending'
+                              ? 'bg-amber-500/15 text-amber-400'
+                              : 'bg-red-500/15 text-red-400'
+                          }`}
+                        >
+                          {r.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

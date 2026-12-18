@@ -1,22 +1,21 @@
 import React, { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, CheckCircle2 } from 'lucide-react'
-import { apiFetch, competitorTerm, sportLabel } from '../lib/api'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeft, CheckCircle2, Lock } from 'lucide-react'
+import { apiFetch, sportLabel } from '../lib/api'
 import { useSession } from '../context/SessionContext'
+import { useChampionship } from '../components/ChampionshipLayout'
 
 export function EventRegister() {
-  const { id } = useParams()
+  const { eventId: rawEventId } = useParams()
   const navigate = useNavigate()
-  const { users, currentUser, refreshUsers } = useSession()
+  const location = useLocation()
+  const { currentUser, canManageChampionship } = useSession()
+  const { championship, reloadChampionship } = useChampionship()
+
+  const accent = championship?.accent_color || '#f59e0b'
 
   const [event, setEvent] = useState<any>(null)
   const [teams, setTeams] = useState<any[]>([])
-
-  const [createNewCompetitor, setCreateNewCompetitor] = useState(false)
-  const [userId, setUserId] = useState<number | ''>('')
-  const [newName, setNewName] = useState('')
-  const [newEmail, setNewEmail] = useState('')
-  const [newPhone, setNewPhone] = useState('')
 
   const [categoryId, setCategoryId] = useState<number | ''>('')
   const [teamId, setTeamId] = useState<number | ''>('')
@@ -31,7 +30,7 @@ export function EventRegister() {
   const [submitted, setSubmitted] = useState(false)
 
   useEffect(() => {
-    apiFetch(`/events/${id}`).then((ev) => {
+    apiFetch(`/events/${rawEventId}`).then((ev) => {
       setEvent(ev)
       if (ev.categories?.length > 0) {
         const firstCatId = ev.categories[0].id
@@ -43,20 +42,44 @@ export function EventRegister() {
       }
     })
     apiFetch('/teams').then(setTeams)
-  }, [id])
+  }, [rawEventId])
 
   useEffect(() => {
-    if (currentUser?.role === 'competitor') {
-      setUserId(currentUser.id)
-      if (currentUser.team_id) setTeamId(currentUser.team_id)
-    } else {
-      const firstComp = users.find((u) => u.role === 'competitor')
-      if (firstComp && !userId) setUserId(firstComp.id)
+    if (currentUser?.team_id) {
+      setTeamId(currentUser.team_id)
     }
-  }, [currentUser, users])
+  }, [currentUser])
 
   if (!event) {
     return <div className="text-sm text-zinc-400 py-10">Loading registration form...</div>
+  }
+
+  if (!currentUser) {
+    const redirectParam = encodeURIComponent(location.pathname)
+    return (
+      <div className="max-w-lg mx-auto bg-zinc-900 border border-zinc-800 rounded-xl p-8 text-center space-y-4">
+        <Lock className="w-10 h-10 mx-auto" style={{ color: accent }} />
+        <h2 className="text-xl font-bold text-white">Account Required to Enter Events</h2>
+        <p className="text-xs text-zinc-400">
+          Visitors can explore public schedules and results, but you need a CronoGrit participant account to register for <strong className="text-white">{event.name}</strong>.
+        </p>
+        <div className="flex items-center justify-center gap-3 pt-2">
+          <Link
+            to={`/login?redirect=${redirectParam}`}
+            className="px-4 py-2 rounded text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-white"
+          >
+            Sign In
+          </Link>
+          <Link
+            to={`/register?redirect=${redirectParam}`}
+            className="px-4 py-2 rounded text-xs font-bold text-zinc-950"
+            style={{ backgroundColor: accent }}
+          >
+            Create Account
+          </Link>
+        </div>
+      </div>
+    )
   }
 
   const eligibleStageIds = event.stages
@@ -95,26 +118,9 @@ export function EventRegister() {
     setError('')
 
     try {
-      let targetUserId = Number(userId)
-      if (createNewCompetitor) {
-        const created = await apiFetch('/users', {
-          method: 'POST',
-          body: JSON.stringify({
-            name: newName,
-            email: newEmail,
-            phone: newPhone,
-            role: 'competitor',
-            team_id: teamId || null,
-          }),
-        })
-        targetUserId = created.id
-        await refreshUsers()
-      }
-
       await apiFetch(`/events/${event.id}/registrations`, {
         method: 'POST',
         body: JSON.stringify({
-          user_id: targetUserId,
           category_id: Number(categoryId),
           team_id: teamId ? Number(teamId) : null,
           participation_type: participationType,
@@ -127,6 +133,7 @@ export function EventRegister() {
         }),
       })
 
+      await reloadChampionship()
       setSubmitted(true)
     } catch (err: any) {
       setError(err.message)
@@ -135,22 +142,28 @@ export function EventRegister() {
 
   if (submitted) {
     return (
-      <div className="max-w-xl mx-auto bg-zinc-900 border border-zinc-800 rounded-lg p-8 text-center space-y-4">
+      <div className="max-w-xl mx-auto bg-zinc-900 border border-zinc-800 rounded-xl p-8 text-center space-y-4">
         <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" />
         <h2 className="text-xl font-bold">Registration Submitted</h2>
         <p className="text-sm text-zinc-400">
-          Your entry and payment reference for <strong className="text-white">{event.name}</strong> have been queued for Race Control validation. Once approved, your race number and departure schedule will appear automatically.
+          Your entry for <strong className="text-white">{event.name}</strong> has been queued for approval by {championship.name} Race Control.
         </p>
         <div className="flex items-center justify-center gap-3 pt-2">
           <button
-            onClick={() => navigate(`/events/${event.id}`)}
-            className="px-4 py-2 rounded text-xs font-semibold bg-amber-500 text-zinc-950 hover:bg-amber-400"
+            onClick={() => navigate(`/${championship.slug}/events/${event.id}`)}
+            className="px-4 py-2 rounded text-xs font-bold text-zinc-950"
+            style={{ backgroundColor: accent }}
           >
             Go to Race Center
           </button>
-          <Link to="/control" className="px-4 py-2 rounded text-xs font-medium bg-zinc-800 text-zinc-200 hover:bg-zinc-700">
-            Review in Race Control
-          </Link>
+          {canManageChampionship(championship.id) && (
+            <Link
+              to={`/${championship.slug}/control`}
+              className="px-4 py-2 rounded text-xs font-medium bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+            >
+              Open Race Control
+            </Link>
+          )}
         </div>
       </div>
     )
@@ -161,12 +174,18 @@ export function EventRegister() {
   return (
     <div className="max-w-2xl mx-auto space-y-6">
       <div>
-        <Link to={`/events/${event.id}`} className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200">
+        <Link
+          to={`/${championship.slug}/events/${event.id}`}
+          className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200"
+        >
           <ArrowLeft className="w-3.5 h-3.5" />
           Back to {event.name}
         </Link>
         <div className="mt-2 flex items-center gap-2">
-          <span className="text-xs px-2 py-0.5 rounded bg-zinc-800 text-amber-400 font-semibold">
+          <span
+            className="text-xs px-2 py-0.5 rounded font-bold"
+            style={{ backgroundColor: `${accent}22`, color: accent }}
+          >
             {sportLabel(event.sport_type)}
           </span>
           <span className="text-xs text-zinc-400">{event.location}</span>
@@ -176,63 +195,16 @@ export function EventRegister() {
 
       {error && <div className="p-3 rounded bg-red-500/15 border border-red-500/30 text-xs text-red-300">{error}</div>}
 
-      <form onSubmit={handleSubmit} className="bg-zinc-900/70 border border-zinc-800 rounded-lg p-6 space-y-6">
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              {competitorTerm(event.sport_type)} Profile
-            </label>
-            <button
-              type="button"
-              onClick={() => setCreateNewCompetitor(!createNewCompetitor)}
-              className="text-xs text-amber-400 hover:underline"
-            >
-              {createNewCompetitor ? 'Select existing profile' : '+ Register new competitor profile'}
-            </button>
+      <form onSubmit={handleSubmit} className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-6 space-y-6">
+        <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3.5 flex items-center justify-between">
+          <div>
+            <div className="text-[11px] uppercase text-zinc-500 font-semibold">Registering Account</div>
+            <div className="text-sm font-bold text-white">{currentUser.name}</div>
+            <div className="text-xs text-zinc-400">{currentUser.email}</div>
           </div>
-
-          {!createNewCompetitor ? (
-            <select
-              value={userId}
-              onChange={(e) => setUserId(Number(e.target.value))}
-              required
-              className="w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text-white"
-            >
-              {users
-                .filter((u) => u.role === 'competitor')
-                .map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} ({u.email})
-                  </option>
-                ))}
-            </select>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <input
-                type="text"
-                placeholder="Full Name"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                required
-                className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text-white"
-              />
-              <input
-                type="email"
-                placeholder="Email"
-                value={newEmail}
-                onChange={(e) => setNewEmail(e.target.value)}
-                required
-                className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text-white"
-              />
-              <input
-                type="text"
-                placeholder="Phone"
-                value={newPhone}
-                onChange={(e) => setNewPhone(e.target.value)}
-                className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-sm text-white"
-              />
-            </div>
-          )}
+          <span className="text-xs uppercase font-bold px-2.5 py-1 rounded bg-zinc-900 text-zinc-300">
+            {currentUser.role}
+          </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -320,7 +292,8 @@ export function EventRegister() {
             <button
               type="button"
               onClick={() => setSelectedStages(eligibleStageIds)}
-              className="text-xs text-amber-400 hover:underline"
+              className="text-xs hover:underline"
+              style={{ color: accent }}
             >
               Select All Eligible ({event.currency} {event.full_price})
             </button>
@@ -337,7 +310,7 @@ export function EventRegister() {
                     !allowed
                       ? 'bg-zinc-950/40 border-zinc-900 text-zinc-600 cursor-not-allowed'
                       : checked
-                      ? 'bg-amber-500/10 border-amber-500/40 text-white cursor-pointer'
+                      ? 'bg-zinc-950 border-zinc-600 text-white cursor-pointer'
                       : 'bg-zinc-950 border-zinc-800 text-zinc-300 cursor-pointer'
                   }`}
                 >
@@ -377,7 +350,7 @@ export function EventRegister() {
               {event.form_fields.map((field: any) => (
                 <div key={field.key}>
                   <label className="block text-xs text-zinc-300 mb-1">
-                    {field.label} {field.required && <span className="text-amber-400">*</span>}
+                    {field.label} {field.required && <span style={{ color: accent }}>*</span>}
                   </label>
                   <input
                     type="text"
@@ -410,14 +383,15 @@ export function EventRegister() {
           <div className="bg-zinc-950 border border-zinc-800 rounded p-3 flex items-center justify-between">
             <div>
               <div className="text-xs text-zinc-400">Entry Fee Due</div>
-              <div className="text-lg font-bold mono-time text-amber-400">
+              <div className="text-lg font-bold mono-time" style={{ color: accent }}>
                 {event.currency} {calculatedPrice}
               </div>
             </div>
             <button
               type="submit"
               disabled={selectedStages.length === 0}
-              className="px-4 py-2 rounded text-xs font-bold bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-zinc-950"
+              className="px-4 py-2 rounded text-xs font-bold disabled:opacity-40 text-zinc-950"
+              style={{ backgroundColor: accent }}
             >
               Submit Entry
             </button>

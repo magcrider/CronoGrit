@@ -1,10 +1,28 @@
+export function getStoredUserId(): string | null {
+  return localStorage.getItem('cronogrit_auth_uid')
+}
+
+export function setStoredUserId(id: number | null) {
+  if (id === null) {
+    localStorage.removeItem('cronogrit_auth_uid')
+  } else {
+    localStorage.setItem('cronogrit_auth_uid', String(id))
+  }
+}
+
 export async function apiFetch<T = any>(path: string, options?: RequestInit): Promise<T> {
+  const uid = getStoredUserId()
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options?.headers as any) || {}),
+  }
+  if (uid) {
+    headers['x-user-id'] = uid
+  }
+
   const res = await fetch(`/api${path}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options?.headers || {}),
-    },
     ...options,
+    headers,
   })
 
   const data = await res.json().catch(() => ({}))
@@ -45,6 +63,17 @@ export function sportLabel(sportType: string): string {
     road_cycling: 'Road Cycling',
   }
   return labels[sportType] || sportType
+}
+
+export function roleLabel(role?: string): string {
+  const labels: Record<string, string> = {
+    super_admin: 'Super Admin',
+    championship_admin: 'Championship Admin',
+    competitor: 'Competitor',
+    crew: 'Team Crew',
+    spectator: 'Spectator',
+  }
+  return role ? labels[role] || role : 'Visitor'
 }
 
 export function competitorTerm(sportType?: string): string {

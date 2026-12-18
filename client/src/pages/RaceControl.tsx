@@ -1,16 +1,21 @@
 import React, { useEffect, useState } from 'react'
-import { Check, Clock, Plus, Settings2, Trash2, X } from 'lucide-react'
-import { apiFetch, formatMs, formatNonZeroMs, sportLabel } from '../lib/api'
+import { Link, useLocation } from 'react-router-dom'
+import { Check, Clock, Palette, Plus, Settings2, ShieldAlert, Trash2, X } from 'lucide-react'
+import { apiFetch, formatMs, formatNonZeroMs } from '../lib/api'
 import { useSession } from '../context/SessionContext'
+import { useChampionship } from '../components/ChampionshipLayout'
 
 type ControlTab = 'timing' | 'registrations' | 'setup'
 
 export function RaceControl() {
-  const { users, currentUser, setCurrentUserId } = useSession()
+  const location = useLocation()
+  const { currentUser, canManageChampionship } = useSession()
+  const { data: champData, championship, reloadChampionship } = useChampionship()
+
+  const accent = championship?.accent_color || '#f59e0b'
+  const isAllowed = canManageChampionship(championship?.id)
 
   const [tab, setTab] = useState<ControlTab>('timing')
-  const [championships, setChampionships] = useState<any[]>([])
-  const [events, setEvents] = useState<any[]>([])
   const [selectedEventId, setSelectedEventId] = useState<number | null>(null)
   const [eventDetail, setEventDetail] = useState<any>(null)
   const [selectedStageId, setSelectedStageId] = useState<number | null>(null)
@@ -27,40 +32,34 @@ export function RaceControl() {
   const [adjHms, setAdjHms] = useState('00:01:00')
   const [adjReason, setAdjReason] = useState('')
 
-  const [newChampName, setNewChampName] = useState('')
-  const [newChampYear, setNewChampYear] = useState('2026')
-  const [newChampSport, setNewChampSport] = useState('rally_raid')
-
   const [newEvName, setNewEvName] = useState('')
+  const [newEvSubtitle, setNewEvSubtitle] = useState('')
   const [newEvLocation, setNewEvLocation] = useState('')
-  const [newEvSport, setNewEvSport] = useState('rally_raid')
-  const [newEvChampId, setNewEvChampId] = useState<string>('')
-  const [newEvStart, setNewEvStart] = useState('2026-12-05')
-  const [newEvEnd, setNewEvEnd] = useState('2026-12-06')
-  const [newEvPrice, setNewEvPrice] = useState('150')
+  const [newEvStart, setNewEvStart] = useState('2027-03-14')
+  const [newEvEnd, setNewEvEnd] = useState('2027-03-15')
+  const [newEvPrice, setNewEvPrice] = useState('160')
+  const [newEvStatus, setNewEvStatus] = useState('open')
 
   const [newCatCode, setNewCatCode] = useState('')
   const [newCatName, setNewCatName] = useState('')
 
   const [newStgCode, setNewStgCode] = useState('')
   const [newStgName, setNewStgName] = useState('')
-  const [newStgDate, setNewStgDate] = useState('2026-12-05')
-  const [newStgKm, setNewStgKm] = useState('120')
-  const [newStgPrice, setNewStgPrice] = useState('85')
+  const [newStgDate, setNewStgDate] = useState('2027-03-14')
+  const [newStgKm, setNewStgKm] = useState('140')
+  const [newStgPrice, setNewStgPrice] = useState('90')
 
+  const [brandColor, setBrandColor] = useState(accent)
   const [feedback, setFeedback] = useState('')
 
-  const loadBase = async () => {
-    const [champs, evs] = await Promise.all([
-      apiFetch<any[]>('/championships'),
-      apiFetch<any[]>('/events'),
-    ])
-    setChampionships(champs)
-    setEvents(evs)
-    if (!selectedEventId && evs.length > 0) {
-      setSelectedEventId(evs[0].id)
+  const events = champData?.events || []
+
+  useEffect(() => {
+    setBrandColor(championship?.accent_color || '#f59e0b')
+    if (events.length > 0 && (!selectedEventId || !events.some((e: any) => e.id === selectedEventId))) {
+      setSelectedEventId(events[0].id)
     }
-  }
+  }, [championship?.id, events.length])
 
   const loadEventContext = async (evId: number) => {
     const [detail, regs] = await Promise.all([
@@ -90,37 +89,32 @@ export function RaceControl() {
   }
 
   useEffect(() => {
-    loadBase()
-  }, [])
-
-  useEffect(() => {
-    if (selectedEventId) {
+    if (isAllowed && selectedEventId) {
       loadEventContext(selectedEventId)
     }
-  }, [selectedEventId])
+  }, [isAllowed, selectedEventId])
 
   useEffect(() => {
-    if (selectedStageId) {
+    if (isAllowed && selectedStageId) {
       loadDepartures(selectedStageId)
     }
-  }, [selectedStageId])
+  }, [isAllowed, selectedStageId])
 
-  if (currentUser && currentUser.role !== 'admin') {
-    const adminUser = users.find((u) => u.role === 'admin')
+  if (!isAllowed) {
     return (
-      <div className="max-w-lg mx-auto bg-zinc-900 border border-zinc-800 rounded-lg p-8 text-center space-y-4">
-        <h2 className="text-lg font-bold">Organizer Access Required</h2>
-        <p className="text-sm text-zinc-400">
-          You are currently browsing as <strong className="text-white">{currentUser.name}</strong> ({currentUser.role}). Switch to the Race Control admin session to manage events, approvals, departures, and manual timing.
+      <div className="max-w-lg mx-auto bg-zinc-900 border border-zinc-800 rounded-xl p-8 text-center space-y-4">
+        <ShieldAlert className="w-10 h-10 mx-auto" style={{ color: accent }} />
+        <h2 className="text-lg font-bold text-white">Championship Administrator Access Required</h2>
+        <p className="text-xs text-zinc-400">
+          Only the Super Administrator or a Championship Administrator assigned to <strong className="text-white">{championship.name}</strong> can access this Race Control console.
         </p>
-        {adminUser && (
-          <button
-            onClick={() => setCurrentUserId(adminUser.id)}
-            className="px-4 py-2 rounded text-xs font-bold bg-amber-500 hover:bg-amber-400 text-zinc-950"
-          >
-            Switch to {adminUser.name} (ADMIN)
-          </button>
-        )}
+        <Link
+          to={`/login?redirect=${encodeURIComponent(location.pathname)}`}
+          className="inline-block px-4 py-2 rounded text-xs font-bold text-zinc-950"
+          style={{ backgroundColor: accent }}
+        >
+          Sign In with Authorized Account
+        </Link>
       </div>
     )
   }
@@ -156,6 +150,7 @@ export function RaceControl() {
     })
     setFeedback(`Saved timing for #${editingDep.race_number || ''} ${editingDep.competitor_name}`)
     if (selectedStageId) await loadDepartures(selectedStageId)
+    await reloadChampionship()
   }
 
   const handleAddAdjustment = async (e: React.FormEvent) => {
@@ -172,11 +167,13 @@ export function RaceControl() {
     })
     setAdjReason('')
     if (selectedStageId) await loadDepartures(selectedStageId)
+    await reloadChampionship()
   }
 
   const handleDeleteAdjustment = async (adjId: number) => {
     await apiFetch(`/adjustments/${adjId}`, { method: 'DELETE' })
     if (selectedStageId) await loadDepartures(selectedStageId)
+    await reloadChampionship()
   }
 
   const handleReviewRegistration = async (reg: any, status: 'approved' | 'rejected') => {
@@ -190,7 +187,7 @@ export function RaceControl() {
     })
     if (selectedEventId) {
       await loadEventContext(selectedEventId)
-      await loadBase()
+      await reloadChampionship()
       if (selectedStageId) await loadDepartures(selectedStageId)
     }
   }
@@ -208,39 +205,48 @@ export function RaceControl() {
     if (selectedEventId) loadEventContext(selectedEventId)
   }
 
-  const handleCreateChampionship = async (e: React.FormEvent) => {
-    e.preventDefault()
-    await apiFetch('/championships', {
-      method: 'POST',
-      body: JSON.stringify({
-        name: newChampName,
-        season_year: Number(newChampYear),
-        sport_type: newChampSport,
-      }),
-    })
-    setNewChampName('')
-    loadBase()
-  }
-
   const handleCreateEvent = async (e: React.FormEvent) => {
     e.preventDefault()
     const created = await apiFetch('/events', {
       method: 'POST',
       body: JSON.stringify({
-        championship_id: newEvChampId ? Number(newEvChampId) : null,
+        championship_id: championship.id,
         name: newEvName,
+        subtitle: newEvSubtitle,
         location: newEvLocation,
-        sport_type: newEvSport,
+        sport_type: championship.sport_type,
         start_date: newEvStart,
         end_date: newEvEnd,
         registration_closes_at: newEvStart,
         full_price: Number(newEvPrice),
+        status: newEvStatus,
       }),
     })
     setNewEvName('')
+    setNewEvSubtitle('')
     setNewEvLocation('')
-    await loadBase()
+    await reloadChampionship()
     setSelectedEventId(created.id)
+    setFeedback(`Event "${created.name}" added to ${championship.name}`)
+  }
+
+  const handleUpdateEventStatus = async (status: string) => {
+    if (!selectedEventId) return
+    await apiFetch(`/events/${selectedEventId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    })
+    await loadEventContext(selectedEventId)
+    await reloadChampionship()
+  }
+
+  const handleUpdateBrandColor = async () => {
+    await apiFetch(`/championships/${championship.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ accent_color: brandColor }),
+    })
+    await reloadChampionship()
+    setFeedback('Championship accent color updated')
   }
 
   const handleAddCategory = async (e: React.FormEvent) => {
@@ -279,44 +285,50 @@ export function RaceControl() {
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-800 pb-4">
         <div>
-          <p className="text-xs uppercase tracking-widest text-amber-400 font-semibold">Organizer Operations Desk</p>
-          <h1 className="text-2xl font-bold tracking-tight mt-0.5">Race Control Console</h1>
+          <p className="text-xs uppercase tracking-widest font-semibold" style={{ color: accent }}>
+            {championship.name} • {currentUser?.role === 'super_admin' ? 'Super Admin Mode' : 'Assigned Championship Admin'}
+          </p>
+          <h1 className="text-2xl font-bold tracking-tight mt-0.5">Championship Control Desk</h1>
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-zinc-400">Active Event:</span>
-            <select
-              value={selectedEventId || ''}
-              onChange={(e) => {
-                setEditingDep(null)
-                setSelectedEventId(Number(e.target.value))
-              }}
-              className="bg-zinc-900 border border-zinc-700 rounded px-3 py-1.5 text-xs font-semibold text-white"
-            >
-              {events.map((ev) => (
-                <option key={ev.id} value={ev.id}>
-                  {ev.name} ({sportLabel(ev.sport_type)})
-                </option>
-              ))}
-            </select>
-          </div>
+          {events.length > 0 && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-zinc-400">Event:</span>
+              <select
+                value={selectedEventId || ''}
+                onChange={(e) => {
+                  setEditingDep(null)
+                  setSelectedEventId(Number(e.target.value))
+                }}
+                className="bg-zinc-900 border border-zinc-700 rounded px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                {events.map((ev: any) => (
+                  <option key={ev.id} value={ev.id}>
+                    {ev.name} ({ev.status})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => setTab('timing')}
-              className={`px-3 py-1.5 rounded text-xs font-semibold flex items-center gap-1.5 ${
-                tab === 'timing' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
+              className={`px-3 py-1.5 rounded text-xs font-bold flex items-center gap-1.5 ${
+                tab === 'timing' ? 'text-zinc-950' : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
               }`}
+              style={tab === 'timing' ? { backgroundColor: accent } : {}}
             >
               <Clock className="w-3.5 h-3.5" />
               Departures & Timing
             </button>
             <button
               onClick={() => setTab('registrations')}
-              className={`px-3 py-1.5 rounded text-xs font-semibold flex items-center gap-1.5 ${
-                tab === 'registrations' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
+              className={`px-3 py-1.5 rounded text-xs font-bold flex items-center gap-1.5 ${
+                tab === 'registrations' ? 'text-zinc-950' : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
               }`}
+              style={tab === 'registrations' ? { backgroundColor: accent } : {}}
             >
               Approvals
               {pendingCount > 0 && (
@@ -327,12 +339,13 @@ export function RaceControl() {
             </button>
             <button
               onClick={() => setTab('setup')}
-              className={`px-3 py-1.5 rounded text-xs font-semibold flex items-center gap-1.5 ${
-                tab === 'setup' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
+              className={`px-3 py-1.5 rounded text-xs font-bold flex items-center gap-1.5 ${
+                tab === 'setup' ? 'text-zinc-950' : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
               }`}
+              style={tab === 'setup' ? { backgroundColor: accent } : {}}
             >
               <Settings2 className="w-3.5 h-3.5" />
-              Events & Stages Setup
+              Events & Branding
             </button>
           </div>
         </div>
@@ -369,7 +382,7 @@ export function RaceControl() {
               ))}
             </div>
             <span className="text-xs text-zinc-400">
-              Click any competitor row to edit departure times, finish clock, or penalties/credits
+              Select a row to edit H.R.T., H.S.P., start/finish timestamps, and penalties/credits
             </span>
           </div>
 
@@ -398,7 +411,7 @@ export function RaceControl() {
                     {departures.length === 0 ? (
                       <tr>
                         <td colSpan={13} className="px-4 py-8 text-center text-zinc-500">
-                          No departures on this stage. Approve pending registrations to populate departures.
+                          No departures on this stage yet. Approve registrations to generate departures.
                         </td>
                       </tr>
                     ) : (
@@ -414,7 +427,9 @@ export function RaceControl() {
                             }`}
                           >
                             <td className="px-2.5 py-2 mono-time text-zinc-400">{d.start_order}</td>
-                            <td className="px-2.5 py-2 mono-time font-bold text-amber-400">{d.race_number || '—'}</td>
+                            <td className="px-2.5 py-2 mono-time font-bold" style={{ color: accent }}>
+                              {d.race_number || '—'}
+                            </td>
                             <td className="px-2.5 py-2 font-semibold text-white">{d.competitor_name}</td>
                             <td className="px-2.5 py-2 text-zinc-400">{d.category_code}</td>
                             <td
@@ -462,7 +477,7 @@ export function RaceControl() {
               <div className="bg-zinc-900 border border-zinc-700 rounded-lg p-4 space-y-5 sticky top-20">
                 <div className="flex items-start justify-between border-b border-zinc-800 pb-3">
                   <div>
-                    <div className="text-xs text-amber-400 font-bold mono-time">
+                    <div className="text-xs font-bold mono-time" style={{ color: accent }}>
                       #{editingDep.race_number || '—'} • {editingDep.category_name}
                     </div>
                     <h3 className="font-bold text-base text-white">{editingDep.competitor_name}</h3>
@@ -574,13 +589,14 @@ export function RaceControl() {
                   <div className="bg-zinc-950 border border-zinc-800 rounded p-2.5 flex items-center justify-between">
                     <div>
                       <span className="text-zinc-400">Net Total (T.T.): </span>
-                      <span className="mono-time font-bold text-sm text-amber-400">
+                      <span className="mono-time font-bold text-sm" style={{ color: accent }}>
                         {formatMs(editingDep.net_time_ms)}
                       </span>
                     </div>
                     <button
                       type="submit"
-                      className="px-3 py-1.5 rounded font-bold bg-amber-500 hover:bg-amber-400 text-zinc-950"
+                      className="px-3 py-1.5 rounded font-bold text-zinc-950"
+                      style={{ backgroundColor: accent }}
                     >
                       Save Timestamps
                     </button>
@@ -712,82 +728,90 @@ export function RaceControl() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/70">
-                {registrations.map((reg) => (
-                  <tr key={reg.id} className={reg.status === 'pending' ? 'bg-amber-500/5' : ''}>
-                    <td className="px-3 py-2.5">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                          reg.status === 'approved'
-                            ? 'bg-emerald-500/15 text-emerald-400'
-                            : reg.status === 'pending'
-                            ? 'bg-amber-500/20 text-amber-300'
-                            : 'bg-red-500/15 text-red-400'
-                        }`}
-                      >
-                        {reg.status}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="font-semibold text-white">{reg.competitor_name}</div>
-                      <div className="text-zinc-400">{reg.competitor_phone || reg.competitor_email}</div>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="text-zinc-200">{reg.category_name}</div>
-                      <div className="text-zinc-500">{reg.team_name || 'Privateer'}</div>
-                    </td>
-                    <td className="px-3 py-2.5 text-zinc-300">
-                      {reg.vehicle_brand} {reg.vehicle_model}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="flex gap-1 flex-wrap">
-                        {reg.stages?.map((s: any) => (
-                          <span key={s.stage_id} className="px-1.5 py-0.5 rounded bg-zinc-800 mono-time">
-                            {s.code}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5 mono-time">
-                      <div className="text-zinc-200">{reg.payment_reference || '—'}</div>
-                      <div className="text-zinc-500">${reg.payment_amount}</div>
-                    </td>
-                    <td className="px-3 py-2.5 text-zinc-400 max-w-xs">
-                      {Object.entries(reg.form_answers || {}).map(([k, v]) => (
-                        <div key={k} className="truncate">
-                          <span className="text-zinc-500">{k}:</span> {String(v)}
-                        </div>
-                      ))}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <input
-                        type="number"
-                        placeholder="Auto"
-                        value={raceNumDrafts[reg.id] !== undefined ? raceNumDrafts[reg.id] : reg.race_number || ''}
-                        onChange={(e) => setRaceNumDrafts({ ...raceNumDrafts, [reg.id]: e.target.value })}
-                        className="w-16 bg-zinc-950 border border-zinc-800 rounded px-2 py-1 mono-time text-white"
-                      />
-                    </td>
-                    <td className="px-3 py-2.5 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          onClick={() => handleReviewRegistration(reg, 'approved')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-semibold"
-                        >
-                          <Check className="w-3 h-3" />
-                          Approve
-                        </button>
-                        {reg.status !== 'rejected' && (
-                          <button
-                            onClick={() => handleReviewRegistration(reg, 'rejected')}
-                            className="px-2 py-1 rounded bg-zinc-800 hover:bg-red-500/20 text-zinc-400 hover:text-red-300"
-                          >
-                            Reject
-                          </button>
-                        )}
-                      </div>
+                {registrations.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="px-4 py-8 text-center text-zinc-500">
+                      No registrations submitted for this event yet.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  registrations.map((reg) => (
+                    <tr key={reg.id} className={reg.status === 'pending' ? 'bg-amber-500/5' : ''}>
+                      <td className="px-3 py-2.5">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            reg.status === 'approved'
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : reg.status === 'pending'
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-red-500/15 text-red-400'
+                          }`}
+                        >
+                          {reg.status}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="font-semibold text-white">{reg.competitor_name}</div>
+                        <div className="text-zinc-400">{reg.competitor_phone || reg.competitor_email}</div>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="text-zinc-200">{reg.category_name}</div>
+                        <div className="text-zinc-500">{reg.team_name || 'Privateer'}</div>
+                      </td>
+                      <td className="px-3 py-2.5 text-zinc-300">
+                        {reg.vehicle_brand} {reg.vehicle_model}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex gap-1 flex-wrap">
+                          {reg.stages?.map((s: any) => (
+                            <span key={s.stage_id} className="px-1.5 py-0.5 rounded bg-zinc-800 mono-time">
+                              {s.code}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 mono-time">
+                        <div className="text-zinc-200">{reg.payment_reference || '—'}</div>
+                        <div className="text-zinc-500">${reg.payment_amount}</div>
+                      </td>
+                      <td className="px-3 py-2.5 text-zinc-400 max-w-xs">
+                        {Object.entries(reg.form_answers || {}).map(([k, v]) => (
+                          <div key={k} className="truncate">
+                            <span className="text-zinc-500">{k}:</span> {String(v)}
+                          </div>
+                        ))}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <input
+                          type="number"
+                          placeholder="Auto"
+                          value={raceNumDrafts[reg.id] !== undefined ? raceNumDrafts[reg.id] : reg.race_number || ''}
+                          onChange={(e) => setRaceNumDrafts({ ...raceNumDrafts, [reg.id]: e.target.value })}
+                          className="w-16 bg-zinc-950 border border-zinc-800 rounded px-2 py-1 mono-time text-white"
+                        />
+                      </td>
+                      <td className="px-3 py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            onClick={() => handleReviewRegistration(reg, 'approved')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-semibold"
+                          >
+                            <Check className="w-3 h-3" />
+                            Approve
+                          </button>
+                          {reg.status !== 'rejected' && (
+                            <button
+                              onClick={() => handleReviewRegistration(reg, 'rejected')}
+                              className="px-2 py-1 rounded bg-zinc-800 hover:bg-red-500/20 text-zinc-400 hover:text-red-300"
+                            >
+                              Reject
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -795,48 +819,37 @@ export function RaceControl() {
       )}
 
       {tab === 'setup' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
           <div className="space-y-6">
-            <form onSubmit={handleCreateChampionship} className="bg-zinc-900/70 border border-zinc-800 rounded-lg p-5 space-y-3">
-              <h2 className="font-bold text-sm">Create Championship Series</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+            <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-5 space-y-3 text-xs">
+              <h2 className="font-bold text-sm flex items-center gap-2 text-white">
+                <Palette className="w-4 h-4" style={{ color: accent }} />
+                Organizer Brand Accent Color
+              </h2>
+              <p className="text-zinc-400">
+                Customize the primary color used across <code className="text-zinc-200">/{championship.slug}</code>.
+              </p>
+              <div className="flex items-center gap-3">
                 <input
-                  type="text"
-                  placeholder="Championship Name"
-                  value={newChampName}
-                  onChange={(e) => setNewChampName(e.target.value)}
-                  required
-                  className="sm:col-span-2 bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-white"
+                  type="color"
+                  value={brandColor}
+                  onChange={(e) => setBrandColor(e.target.value)}
+                  className="w-10 h-8 bg-transparent cursor-pointer"
                 />
-                <input
-                  type="number"
-                  placeholder="Season Year"
-                  value={newChampYear}
-                  onChange={(e) => setNewChampYear(e.target.value)}
-                  required
-                  className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-white"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <select
-                  value={newChampSport}
-                  onChange={(e) => setNewChampSport(e.target.value)}
-                  className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-white"
+                <span className="mono-time text-zinc-300">{brandColor}</span>
+                <button
+                  type="button"
+                  onClick={handleUpdateBrandColor}
+                  className="px-3.5 py-1.5 rounded font-bold text-zinc-950 ml-auto"
+                  style={{ backgroundColor: brandColor }}
                 >
-                  <option value="rally_raid">Rally Raid</option>
-                  <option value="mtb_gravel">MTB / Gravel</option>
-                  <option value="trail_run">Trail Running</option>
-                  <option value="enduro">Enduro</option>
-                  <option value="road_cycling">Road Cycling</option>
-                </select>
-                <button type="submit" className="px-3 py-2 rounded font-semibold bg-zinc-800 hover:bg-zinc-700 text-white">
-                  + Add Championship
+                  Apply Theme Color
                 </button>
               </div>
-            </form>
+            </div>
 
-            <form onSubmit={handleCreateEvent} className="bg-zinc-900/70 border border-zinc-800 rounded-lg p-5 space-y-3 text-xs">
-              <h2 className="font-bold text-sm">Create New Event</h2>
+            <form onSubmit={handleCreateEvent} className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-5 space-y-3 text-xs">
+              <h2 className="font-bold text-sm text-white">Add Event to {championship.name}</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
                   type="text"
@@ -848,6 +861,13 @@ export function RaceControl() {
                 />
                 <input
                   type="text"
+                  placeholder="Subtitle (e.g. Round 4)"
+                  value={newEvSubtitle}
+                  onChange={(e) => setNewEvSubtitle(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-white"
+                />
+                <input
+                  type="text"
                   placeholder="Location"
                   value={newEvLocation}
                   onChange={(e) => setNewEvLocation(e.target.value)}
@@ -855,27 +875,13 @@ export function RaceControl() {
                   className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-white"
                 />
                 <select
-                  value={newEvChampId}
-                  onChange={(e) => setNewEvChampId(e.target.value)}
+                  value={newEvStatus}
+                  onChange={(e) => setNewEvStatus(e.target.value)}
                   className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-white"
                 >
-                  <option value="">Standalone Event (No Championship)</option>
-                  {championships.map((c) => (
-                    <option key={c.id} value={String(c.id)}>
-                      {c.name} ({c.season_year})
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={newEvSport}
-                  onChange={(e) => setNewEvSport(e.target.value)}
-                  className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-white"
-                >
-                  <option value="rally_raid">Rally Raid</option>
-                  <option value="mtb_gravel">MTB / Gravel</option>
-                  <option value="trail_run">Trail Running</option>
-                  <option value="enduro">Enduro</option>
-                  <option value="road_cycling">Road Cycling</option>
+                  <option value="open">Open / Upcoming</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="completed">Completed (Historical Archive)</option>
                 </select>
                 <input
                   type="date"
@@ -900,7 +906,11 @@ export function RaceControl() {
                   onChange={(e) => setNewEvPrice(e.target.value)}
                   className="w-36 bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-white"
                 />
-                <button type="submit" className="px-4 py-2 rounded font-bold bg-amber-500 hover:bg-amber-400 text-zinc-950">
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded font-bold text-zinc-950"
+                  style={{ backgroundColor: accent }}
+                >
                   Create Event
                 </button>
               </div>
@@ -908,10 +918,23 @@ export function RaceControl() {
           </div>
 
           {eventDetail && (
-            <div className="bg-zinc-900/70 border border-zinc-800 rounded-lg p-5 space-y-5 text-xs">
-              <div>
-                <div className="text-amber-400 font-semibold uppercase">Configuring Active Event</div>
-                <h2 className="text-base font-bold text-white">{eventDetail.name}</h2>
+            <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-5 space-y-5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold uppercase" style={{ color: accent }}>
+                    Selected Event Configuration
+                  </div>
+                  <h2 className="text-base font-bold text-white">{eventDetail.name}</h2>
+                </div>
+                <select
+                  value={eventDetail.status}
+                  onChange={(e) => handleUpdateEventStatus(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1.5 text-white"
+                >
+                  <option value="open">Status: Open</option>
+                  <option value="in_progress">Status: In Progress</option>
+                  <option value="completed">Status: Completed (Archive)</option>
+                </select>
               </div>
 
               <form onSubmit={handleAddCategory} className="flex items-center gap-2">
@@ -959,7 +982,7 @@ export function RaceControl() {
                   value={newStgDate}
                   onChange={(e) => setNewStgDate(e.target.value)}
                   required
-                  className="bg-zinc-950 border border-zinc-800 rounded px-2 py-1.5 text-white"
+                  className="bg-zinc-950 border border-zinc-800 rounded px-2.5 py-1.5 text-white"
                 />
                 <div className="flex gap-1">
                   <input
